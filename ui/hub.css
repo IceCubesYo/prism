@@ -479,6 +479,13 @@
     white-space: nowrap;
 }
 
+.cell-sub.is-wrap {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.45;
+}
+
 .cell-acts {
     display: flex;
     align-items: center;
@@ -635,7 +642,8 @@
     border-radius: var(--r-ctl);
 }
 
-.canvas-wrap.graph-wrap {
+.canvas-wrap.graph-wrap,
+.canvas-wrap.swarm-wrap {
     align-items: center;
     justify-content: center;
 }
@@ -652,13 +660,15 @@
     user-select: none;
 }
 
-.canvas-stage.graph-stage {
+.canvas-stage.graph-stage,
+.canvas-stage.swarm-stage {
     flex: 0 0 auto;
     width: 2400px;
     height: 1600px;
 }
 
-.canvas-stage[data-hit^="n:"] {
+.canvas-stage[data-hit^="n:"],
+.canvas-stage.swarm-stage[data-hit]:not([data-hit=""]) {
     cursor: pointer;
 }
 

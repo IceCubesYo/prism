@@ -46,14 +46,30 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
         end
     end
 
-    local selId = st.selectedRunId
-    if (not selId or selId == "") and #allRuns > 0 then
-        selId = tostring(allRuns[1].id)
-        st.selectedRunId = selId
+    local selTern: any = nil
+    local selTernPid = if st.selectedTernPane ~= nil then tostring(st.selectedTernPane) else ""
+    if selTernPid ~= "" then
+        for _, a in ternAgents do
+            if tostring(a.pane) == selTernPid then
+                selTern = a
+                break
+            end
+        end
+
+        if not selTern then
+            if st.cam.selectedId == "tern:" .. selTernPid then
+                st.cam.selectedId = ""
+            end
+
+            st.selectedTernPane = nil
+            selTernPid = ""
+        end
     end
 
-    if selId and selId ~= "" then
-        st.cam.selectedId = "run:" .. selId
+    local selId = st.selectedRunId
+    if selTern == nil and (not selId or selId == "") and #allRuns > 0 then
+        selId = tostring(allRuns[1].id)
+        st.selectedRunId = selId
     end
 
     local selRun: any = nil
@@ -97,13 +113,32 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
     else
         for _, a in ternAgents do
             local pid = tostring(a.pane)
-            local stateTxt = if a.state == "working" or a.busy == true then "working" else tostring(a.state or "idle")
-            local lbl = tostring(a.command or "agent") .. " #" .. pid .. " · " .. stateTxt
+            local stateTxt = if a.state == "working" or a.busy == true then "working" elseif a.state == "waiting_input" then "waiting" else tostring(a.state or "idle")
+            local title = tostring(a.label or "")
+            if title == "" then
+                title = tostring(a.command or "omp") .. " #" .. pid
+            end
+
+            local lbl = title .. " · " .. stateTxt
+            local isSel = selTernPid == pid
+            local chipCls = if isSel or stateTxt == "working" then "chip is-active" else "chip"
+            local tip = title .. " (pane #" .. pid .. ")" .. (if a.cwd and a.cwd ~= "" then (" · " .. tostring(a.cwd)) else "") .. " — Click to focus in Swarm, click again to jump"
             table.insert(ternBarKids, h("button", "ta-p-" .. pid, {
-                class = if stateTxt == "working" then "chip is-active" else "chip",
+                class = chipCls,
                 text = lbl,
-                attrs = { title = tostring(a.cwd or "") },
-                on = { click = function(u) u.send("focus_pane", "click", pid) end },
+                attrs = { title = tip },
+                on = {
+                    click = function(u)
+                        if tostring(st.selectedTernPane or "") == pid then
+                            u.send("focus_pane", "click", pid)
+                        else
+                            actions.selectTernAgent(u, pid)
+                        end
+                    end,
+                    dblclick = function(u)
+                        u.send("focus_pane", "click", pid)
+                    end,
+                },
             }))
         end
     end
@@ -194,15 +229,22 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
     if mode == "3d" then
         local vName = snap and snap.vault and snap.vault.project and snap.vault.project.name or "Vault"
         local vCount = snap and snap.vault and snap.vault.noteCount or 0
-        local svgMarkup = swarm3d.buildSvg(st.cam, allRuns, swarms, mcpsList, ternAgents, readyProvs, tostring(vName), tonumber(vCount) or 0)
-        leftPane = h("div", "sw-stage", { class = "canvas-wrap" }, {
+        local canvasItems = swarm3d.buildCanvas(st.cam, allRuns, swarms, mcpsList, ternAgents, readyProvs, tostring(vName), tonumber(vCount) or 0)
+        leftPane = h("div", "sw-stage", { class = "canvas-wrap swarm-wrap" }, {
             h("div", "sw-3d-canvas", {
-                class = "canvas-stage svg-stage",
-                svg = svgMarkup,
+                class = "canvas-stage swarm-stage",
+                canvas = canvasItems,
                 on = {
+                    hover = function(u, ev)
+                        if st.cam.dragging then return end
+                        local hid = tostring(ev.value or "")
+                        if st.cam.hoverId ~= hid then
+                            st.cam.hoverId = hid
+                            actions.redrawCanvasOnly(u)
+                        end
+                    end,
                     pointerdown = function(_u, ev)
                         if ev.button == "secondary" then return end
-                        actions.trackStageBox("swarm", ev)
                         st.cam.dragging = true
                         st.cam.dragPan = (ev.shift == true) or (ev.button == "middle")
                         st.cam.dragMoved = false
@@ -212,7 +254,6 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
                         st.cam.lastY = ev.y or 0
                     end,
                     pointermove = function(u, ev)
-                        actions.trackStageBox("swarm", ev)
                         local ex, ey = ev.x or 0, ev.y or 0
                         if st.cam.dragging then
                             local dx, dy = ex - st.cam.lastX, ey - st.cam.lastY
@@ -233,8 +274,11 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
                                 actions.redrawCanvasOnly(u)
                             end
                         else
-                            local vx, vy = swarm3d.toViewBox(ex, ey, st.swarmBoxW, st.swarmBoxH)
-                            local hid = swarm3d.hitTest(st.cam, vx, vy)
+                            local hid = tostring(ev.value or "")
+                            if hid == "" then
+                                hid = swarm3d.hitTest(st.cam, ex, ey)
+                            end
+
                             if st.cam.hoverId ~= hid then
                                 st.cam.hoverId = hid
                                 actions.redrawCanvasOnly(u)
@@ -246,27 +290,46 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
                         local moved = st.cam.dragMoved
                         st.cam.dragging = false
                         if not moved then
-                            actions.trackStageBox("swarm", ev)
-                            local vx, vy = swarm3d.toViewBox(ev.x or 0, ev.y or 0, st.swarmBoxW, st.swarmBoxH)
-                            local hitId = swarm3d.hitTest(st.cam, vx, vy)
+                            local hitId = tostring(ev.value or "")
+                            if hitId == "" then
+                                hitId = swarm3d.hitTest(st.cam, ev.x or 0, ev.y or 0)
+                            end
+
                             if string.sub(hitId, 1, 4) == "run:" then
-                                local rid = string.sub(hitId, 5)
-                                st.selectedRunId = rid
-                                st.cam.selectedId = hitId
-                                actions.selectRun(u, rid)
+                                actions.selectRun(u, string.sub(hitId, 5))
                             elseif string.sub(hitId, 1, 5) == "tern:" then
-                                u.send("focus_pane", "click", string.sub(hitId, 6))
-                            elseif hitId == "vault" then
-                                actions.setTab(u, "vault")
-                            elseif string.sub(hitId, 1, 4) == "mcp:" then
-                                actions.setTab(u, "mcps")
-                            elseif string.sub(hitId, 1, 5) == "prov:" then
-                                actions.setTab(u, "providers")
+                                actions.selectTernAgent(u, string.sub(hitId, 6))
                             elseif hitId ~= "" then
-                                st.cam.selectedId = hitId
-                                actions.redrawCanvasOnly(u)
+                                st.selectedTernPane = nil
+                                swarm3d.focusNode(st.cam, hitId)
+                                actions.redraw(u)
+                            elseif st.cam.selectedId ~= "" or st.selectedTernPane ~= nil then
+                                st.selectedTernPane = nil
+                                st.cam.selectedId = ""
+                                actions.redraw(u)
                             end
                         end
+                    end,
+                    dblclick = function(u, ev)
+                        local hitId = tostring(ev.value or "")
+                        if hitId == "" then
+                            hitId = swarm3d.hitTest(st.cam, ev.x or 0, ev.y or 0)
+                        end
+
+                        if string.sub(hitId, 1, 5) == "tern:" then
+                            u.send("focus_pane", "click", string.sub(hitId, 6))
+                        elseif hitId == "vault" then
+                            actions.setTab(u, "vault")
+                        elseif string.sub(hitId, 1, 4) == "mcp:" then
+                            actions.setTab(u, "mcps")
+                        elseif string.sub(hitId, 1, 5) == "prov:" then
+                            actions.setTab(u, "providers")
+                        elseif hitId == "orch" then
+                            actions.resetSwarmCam(u)
+                        end
+                    end,
+                    pointercancel = function()
+                        st.cam.dragging = false
                     end,
                     pointerleave = function(u)
                         if not st.cam.dragging and st.cam.hoverId ~= "" then
@@ -283,12 +346,11 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
             }),
             h("div", "sw-hud", { class = "canvas-hud" }, {
                 h("div", "sw-hud-l", { class = "canvas-hud-grp" }, {
-                    h("span", "sw-leg", { class = "canvas-legend", text = "Drag: Orbit · Shift+Drag: Pan · Scroll: Zoom · Click node to inspect" }),
+                    h("span", "sw-leg", { class = "canvas-legend", text = "Click node: Focus · Double-click: Jump/Open · Drag: Orbit · Shift+Drag: Pan · Scroll: Zoom" }),
                 }),
                 h("div", "sw-hud-r", { class = "canvas-hud-grp" }, {
                     h("button", "sw-c-rst", { class = "btn btn-ghost btn-sm", text = "Reset", on = { click = function(u)
-                        swarm3d.resetCam(st.cam)
-                        actions.redrawCanvasOnly(u)
+                        actions.resetSwarmCam(u)
                     end } }),
                     h("button", "sw-c-top", { class = "btn btn-ghost btn-sm", text = "Top", on = { click = function(u)
                         swarm3d.setTopView(st.cam)
@@ -386,9 +448,58 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
 
     local inspTab = st.inspTab or "timeline"
     local inspBodyKids: { dom.VNode } = {}
-    if not detail then
+    local inspTitle = "Inspector"
+    local inspSub = "Select an agent"
+    if selTern ~= nil then
+        local tPid = tostring(selTern.pane)
+        local tState = if selTern.state == "working" or selTern.busy == true then "working" elseif selTern.state == "waiting_input" then "waiting for input" else tostring(selTern.state or "idle")
+        local tModel = tostring(selTern.model or "")
+        local tCwd = tostring(selTern.cwd or "")
+        local tTab = tostring(selTern.tabName or "")
+        local tMsg = tostring(selTern.lastMessage or "")
+        inspTitle = tostring(selTern.label or (tostring(selTern.command or "omp") .. " #" .. tPid))
+        inspSub = "Tern pane #" .. tPid .. " · " .. tState
+        local tCmd = tostring(selTern.command or "omp")
+        local tPaneTitle = tostring(selTern.paneTitle or "")
+        local tMetaSub = if tTab ~= "" then ("Tab: " .. tTab) elseif tPaneTitle ~= "" and tPaneTitle ~= inspTitle and string.lower(tPaneTitle) ~= string.lower(tCmd) then tPaneTitle else (tCmd .. " · " .. tState)
+        table.insert(inspBodyKids, h("div", "sw-ta-meta", { class = "kv-row" }, {
+            h("div", "sw-ta-m1", { class = "kv-info" }, {
+                h("div", "sw-ta-m1t", { class = "mono truncate", text = if tModel ~= "" then tModel else tostring(selTern.command or "omp") }),
+                h("div", "sw-ta-m1d", { class = "cell-sub mono truncate", text = tMetaSub }),
+            }),
+            h("div", "sw-ta-acts", { class = "row-inline" }, {
+                h("button", "sw-ta-jump", {
+                    class = "btn btn-primary btn-sm",
+                    text = "Focus in Tern",
+                    on = { click = function(u) u.send("focus_pane", "click", tPid) end },
+                }),
+            }),
+        }))
+        if tCwd ~= "" then
+            table.insert(inspBodyKids, h("div", "sw-ta-cwd", { class = "kv-row" }, {
+                h("div", "sw-ta-c1", { class = "kv-info" }, {
+                    h("div", "sw-ta-cl", { class = "sec-label", text = "WORKSPACE" }),
+                    h("div", "sw-ta-cv", { class = "cell-sub mono truncate", text = tCwd }),
+                }),
+                h("button", "sw-ta-cp", {
+                    class = "btn btn-ghost btn-sm",
+                    text = "Copy",
+                    on = { click = function(u) u.send("copy_text", "click", tCwd) end },
+                }),
+            }))
+        end
+
+        if tMsg ~= "" then
+            table.insert(inspBodyKids, h("div", "sw-ta-ml", { class = "sec-label mt-8", text = "LAST ASSISTANT MESSAGE" }))
+            table.insert(inspBodyKids, h("pre", "sw-ta-msg", { class = "pre-box", text = tMsg }))
+        else
+            table.insert(inspBodyKids, h("div", "sw-ta-hint", { class = "cell-sub is-wrap", text = "Double-click this node in the 3D viewer or click Focus in Tern to jump directly to this pane." }))
+        end
+    elseif not detail then
         table.insert(inspBodyKids, h("div", "sw-in-none", { class = "empty-box", text = "Select an agent node or run to inspect its live steps, output, and prompt." }))
     else
+        inspTitle = tostring(detail.taskId or detail.category or detail.id)
+        inspSub = tostring(detail.id) .. " · " .. tostring(detail.status or "") .. " · " .. U.fmtDuration(detail.durationMs)
         local rid = tostring(detail.id)
         local tok = detail.tokens or {}
         table.insert(inspBodyKids, h("div", "sw-in-meta", { class = "kv-row" }, {
@@ -467,17 +578,10 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
 
     local inspector = h("div", "sw-insp", {
         class = "inspector",
-        on = {
-            pointerenter = function(_u, ev)
-                if ev.clientX and ev.x then
-                    st.inspLeftX = ev.clientX - ev.x
-                end
-            end,
-        },
     }, {
         h("div", "sw-ih", { class = "insp-head" }, {
-            h("div", "sw-ih-t", { class = "cell-main truncate", text = if detail then tostring(detail.taskId or detail.category or detail.id) else "Inspector" }),
-            h("div", "sw-ih-s", { class = "cell-sub mono", text = if detail then (tostring(detail.id) .. " · " .. tostring(detail.status or "") .. " · " .. U.fmtDuration(detail.durationMs)) else "Select an agent" }),
+            h("div", "sw-ih-t", { class = "cell-main truncate", text = inspTitle }),
+            h("div", "sw-ih-s", { class = "cell-sub mono", text = inspSub }),
         }),
         h("div", "sw-ib", { class = "insp-body" }, inspBodyKids),
     })

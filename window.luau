@@ -169,9 +169,105 @@ local function shortAgentName(raw: any): string
     return string.sub(base, 1, 18)
 end
 
+local function trimStr(s: any): string
+    local t = string.gsub(tostring(s or ""), "^%s+", "")
+    return (string.gsub(t, "%s+$", ""))
+end
+
+local function isGenericAgentTitle(s: string): boolean
+    if s == "" then return true end
+    local low = string.lower(s)
+    if low == "omp" or low == "omp.exe" or low == "agent" or low == "shell" or low == "terminal" or low == "pwsh" or low == "powershell" or low == "cmd" or low == "bash" or low == "zsh" then
+        return true
+    end
+
+    if string.find(s, "^Prism") or string.find(s, "^AI Hub") then
+        return true
+    end
+
+    return false
+end
+
+local function cleanAgentTitle(raw: string): string
+    local s = trimStr(raw)
+    s = string.gsub(s, "^[Oo][Mm][Pp]%s*[·:%-—]+%s*", "")
+    s = trimStr(s)
+    if isGenericAgentTitle(s) then
+        return ""
+    end
+
+    return s
+end
+
+local function folderNameOf(cwd: string): string
+    local norm = normalizeSep(cwd)
+    if norm == "" then return "" end
+    return string.match(norm, "([^/]+)$") or ""
+end
+
+local function resolveAgentLabel(tabName: string, paneTitle: string, tabTitle: string, cwd: string, cmd: string, paneId: number): string
+    local tn = trimStr(tabName)
+    if tn ~= "" and not string.find(tn, "^Prism") then
+        return tn
+    end
+
+    local pt = cleanAgentTitle(paneTitle)
+    if pt ~= "" then
+        return pt
+    end
+
+    local tt = cleanAgentTitle(tabTitle)
+    if tt ~= "" then
+        return tt
+    end
+
+    local fn = folderNameOf(cwd)
+    if fn ~= "" then
+        return fn
+    end
+
+    return cmd .. " #" .. tostring(paneId)
+end
+
 local function collectTernAgents(cx: WindowCx): { any }
     local out: { any } = {}
     local seen: { [number]: boolean } = {}
+    local paneById: { [number]: any } = {}
+    local tabById: { [number]: any } = {}
+
+    local tok, tabs = pcall(function() return cx.session:tabs() end)
+    if tok and type(tabs) == "table" then
+        for _, t in tabs do
+            if type(t) == "table" and t.id then
+                tabById[t.id] = t
+            end
+        end
+    end
+
+    local pok, panes = pcall(function() return cx.session:panes() end)
+    if pok and type(panes) == "table" then
+        for _, p in panes do
+            if type(p) == "table" and p.pane then
+                paneById[p.pane] = p
+            end
+        end
+    end
+
+    local function tabInfoFor(paneId: number, pInfo: any): (string, string)
+        local tid = if type(pInfo) == "table" then pInfo.tab else nil
+        if tid == nil then
+            local okT, found = pcall(function() return cx.session:tab_of(paneId) end)
+            if okT then tid = found end
+        end
+
+        local t = if tid then tabById[tid] else nil
+        if type(t) == "table" then
+            return tostring(t.name or ""), tostring(t.title or "")
+        end
+
+        return "", ""
+    end
+
     local ok, list = pcall(function() return cx.agents:list() end)
     if ok and type(list) == "table" then
         for _, a in list do
@@ -179,19 +275,31 @@ local function collectTernAgents(cx: WindowCx): { any }
                 local rawCmd = string.lower(tostring(a.command or ""))
                 if not string.find(rawCmd, " login", 1, true) then
                     seen[a.pane] = true
+                    local pInfo = paneById[a.pane]
+                    local cmd = shortAgentName(a.command or "omp")
+                    local cwd = tostring(a.cwd or (pInfo and pInfo.cwd) or "")
+                    local paneTitle = tostring(pInfo and pInfo.title or "")
+                    local tabName, tabTitle = tabInfoFor(a.pane, pInfo)
+                    local label = resolveAgentLabel(tabName, paneTitle, tabTitle, cwd, cmd, a.pane)
+                    local lastMsg = if type(a.last_message) == "string" then string.sub(a.last_message, 1, 600) else ""
                     table.insert(out, {
                         pane = a.pane,
-                        command = shortAgentName(a.command or "omp"),
+                        command = cmd,
+                        label = label,
+                        tabName = tabName,
+                        paneTitle = paneTitle,
+                        folder = folderNameOf(cwd),
                         model = if type(a.model) == "string" then a.model else "",
-                        cwd = tostring(a.cwd or ""),
+                        lastMessage = lastMsg,
+                        cwd = cwd,
                         state = tostring(a.state or "idle"),
+                        focused = pInfo and pInfo.focused == true or false,
                     })
                 end
             end
         end
     end
 
-    local pok, panes = pcall(function() return cx.session:panes() end)
     if pok and type(panes) == "table" then
         for _, p in panes do
             if type(p) == "table" and p.pane and not seen[p.pane] then
@@ -205,16 +313,40 @@ local function collectTernAgents(cx: WindowCx): { any }
 
                     if matched then
                         seen[p.pane] = true
+                        local cwd = tostring(p.cwd or "")
+                        local tabName, tabTitle = tabInfoFor(p.pane, p)
+                        local label = resolveAgentLabel(tabName, title, tabTitle, cwd, matched, p.pane)
                         table.insert(out, {
                             pane = p.pane,
                             command = matched,
+                            label = label,
+                            tabName = tabName,
+                            paneTitle = title,
+                            folder = folderNameOf(cwd),
                             model = "",
-                            cwd = tostring(p.cwd or ""),
+                            lastMessage = "",
+                            cwd = cwd,
                             state = if p.busy then "working" else "idle",
+                            focused = p.focused == true,
                         })
                     end
                 end
             end
+        end
+    end
+
+    local counts: { [string]: number } = {}
+    for _, item in out do
+        local k = tostring(item.label or "")
+        counts[k] = (counts[k] or 0) + 1
+    end
+
+    local seenIdx: { [string]: number } = {}
+    for _, item in out do
+        local k = tostring(item.label or "")
+        if (counts[k] or 0) > 1 then
+            seenIdx[k] = (seenIdx[k] or 0) + 1
+            item.label = k .. " (" .. tostring(seenIdx[k]) .. ")"
         end
     end
 
@@ -865,7 +997,7 @@ tern.chrome.widget("hub", {
             table.insert(card, {
                 id = "settings",
                 label = "Prism",
-                text = "v1.0.2",
+                text = "v1.0.3",
                 tone = "muted",
                 actions = {
                     { id = "settings", label = "Settings" },
@@ -973,7 +1105,7 @@ end)
 
 tern.carly.context(function(_cx)
     return string.format(
-        "Prism v1.0.2 active (OMP-linked providers + Tern Disassembler): project=%s (%d vault docs, %d active agents, %d global routes). Use plugins['prism'].open(tab) to open native Prism.",
+        "Prism v1.0.3 active (OMP-linked providers + Tern Disassembler): project=%s (%d vault docs, %d active agents, %d global routes). Use plugins['prism'].open(tab) to open native Prism.",
         tostring(lastSummary.projectName or "general"),
         tonumber(lastSummary.noteCount) or 0,
         tonumber(lastSummary.activeRuns) or 0,

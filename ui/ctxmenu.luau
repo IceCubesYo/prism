@@ -89,8 +89,26 @@ local function lookupPrismKey(model: any, cmdId: string, fallback: string): stri
     return formatChord(fallback, osName)
 end
 
-function M.resolveTarget(st: any, rawTarget: string?): any
+function M.resolveTarget(st: any, rawTarget: string?, rawValue: string?): any
     local t = tostring(rawTarget or "")
+    local val = tostring(rawValue or "")
+    if t == "sw-3d-canvas" then
+        local hit = if val ~= "" then val else tostring((st.cam and st.cam.hoverId) or "")
+        if string.sub(hit, 1, 5) == "tern:" then
+            return { kind = "tern-agent", pane = string.sub(hit, 6) }
+        elseif string.sub(hit, 1, 4) == "run:" then
+            local rid = string.sub(hit, 5)
+            return { kind = "swarm-3d-run", runId = rid }
+        end
+
+        return { kind = "swarm-3d" }
+    end
+
+    local tap = string.match(t, "^ta%-p%-(.+)$")
+    if tap then
+        return { kind = "tern-agent", pane = tap }
+    end
+
     if t == "" or type(st.ctxTargets) ~= "table" then
         return nil
     end
@@ -132,10 +150,6 @@ function M.resolveTarget(st: any, rawTarget: string?): any
     local mc = string.match(t, "^mcp%-[a-z0-9]+%-(.+)$")
     if mc and st.ctxTargets["mcp-r-" .. mc] then
         return st.ctxTargets["mcp-r-" .. mc]
-    end
-
-    if t == "sw-3d-canvas" then
-        return { kind = "swarm-3d" }
     end
 
     if t == "vt-graph-canvas" then
@@ -300,6 +314,24 @@ local function buildRows(st: any, snap: any, model: any, actions: any): { any }
             end)
             addItem("m-tog", "plug", if isOn then "Disable MCP" else "Enable MCP", "", function(u)
                 actions.callTool(u, "ai_hub_set_mcp_enabled", { id = mid, enabled = not isOn })
+            end)
+            addSep()
+        elseif tgt.kind == "tern-agent" and type(tgt.pane) == "string" and tgt.pane ~= "" then
+            local tPid = tgt.pane
+            addItem("ta-foc", "crosshair", "Focus in Swarm view", "", function(u)
+                actions.selectTernAgent(u, tPid)
+            end)
+            addItem("ta-jmp", "terminal", "Jump to Tern pane", "", function(u)
+                u.send("focus_pane", "click", tPid)
+            end)
+            addSep()
+        elseif tgt.kind == "swarm-3d-run" and type(tgt.runId) == "string" and tgt.runId ~= "" then
+            local rid = tgt.runId
+            addItem("s3-foc", "crosshair", "Focus run in Swarm view", "", function(u)
+                actions.selectRun(u, rid)
+            end)
+            addItem("s3-copy", "copy", "Copy run ID", "", function(u)
+                u.send("copy_text", "click", rid)
             end)
             addSep()
         elseif tgt.kind == "swarm-3d" then

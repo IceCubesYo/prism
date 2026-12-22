@@ -2,6 +2,14 @@
 
 All notable changes to **Prism** are documented here.
 
+## 1.0.3
+
+### Improved
+- **Readable Tern agent titles in 3D Swarm Studio, TERN PANES bar & Sidebar**: Replaced bare `omp #<id>` labels with the tab's custom name, cleaned pane/tab title, or workspace folder name (with automatic duplicate disambiguation), plus live model and status subtitles (`Opus 5.6 · idle`, `working`, `waiting`).
+- **Click-to-focus 3D Swarm Studio (GPU-retained `ui.canvas`)**: Rebuilt the 3D Swarm Network on Tern's GPU-retained `ui.canvas` with pixel-exact native hit regions across every pane split size. Clicking any 3D node or **TERN PANES** chip smoothly glides and zooms the 3D camera onto that node with a live selection reticle, opens a dedicated **Live Tern Agent Inspector** (model, status, workspace path + Copy, last assistant message preview, and **Focus in Tern**), and supports double-clicking any Tern agent node to jump straight to that pane.
+- **3D node right-click actions**: Right-clicking a Tern agent node, worker run node, or **TERN PANES** chip now surfaces direct **Focus in Swarm view** / **Jump to Tern pane** actions at the top of the context menu.
+- **Clean camera reset & empty-space unfocus**: Clicking **Reset** or clicking empty 3D canvas space smoothly restores full scene brightness, clears focus, and resumes orbit.
+
 ## 1.0.2
 
 ### Added

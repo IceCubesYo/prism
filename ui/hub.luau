@@ -83,6 +83,7 @@ local st: any = {
     vaultMode = "explorer",
     inspTab = "timeline",
     selectedRunId = "",
+    selectedTernPane = nil,
     selectedNotePath = "",
     selectedGlobalNoteId = "",
     noteEditing = false,
@@ -114,13 +115,6 @@ local st: any = {
     ctxMenu = nil,
     ctxTargets = {},
     viewEntering = false,
-    swarmBoxW = 780,
-    swarmBoxH = 620,
-    inspLeftX = 0,
-    lastSwarmLeft = 0,
-    lastSwarmTop = 0,
-    maxClientX = 1480,
-    maxClientY = 860,
     cam = nil,
     vgraph = nil,
 }
@@ -177,9 +171,8 @@ local function redrawCanvasOnly(ui: PaneUI)
 
         local vName = snap.vault and snap.vault.project and snap.vault.project.name or "Vault"
         local vCount = snap.vault and snap.vault.noteCount or 0
-        local svg = getSwarm3d().buildSvg(ensureCam(), runs, swarms, mcpsList, ternAgents, U.readyAccounts(snap), tostring(vName), tonumber(vCount) or 0)
-        pcall(ui.svg, "sw-3d-canvas", svg)
-        renderer.mounted["sw-3d-canvas"].svg = svg
+        local items = getSwarm3d().buildCanvas(ensureCam(), runs, swarms, mcpsList, ternAgents, U.readyAccounts(snap), tostring(vName), tonumber(vCount) or 0)
+        pcall(ui.canvas, "sw-3d-canvas", items)
     elseif st.tab == "vault" and st.vaultMode == "graph" and renderer.mounted["vt-graph-canvas"] then
         local vg = getVgraph()
         local vgs = ensureVgraph()
@@ -191,7 +184,7 @@ end
 
 local function syncAnimTimer(ui: PaneUI)
     local wantMs = if st.tab == "vault" and st.vaultMode == "graph" then 16
-        elseif st.tab == "swarm" and st.swarmMode == "3d" then 33
+        elseif st.tab == "swarm" and st.swarmMode == "3d" then 24
         else 0
     if wantMs > 0 and (animTimer == nil or animRateMs ~= wantMs) then
         if animTimer ~= nil then
@@ -224,30 +217,6 @@ function actions.redraw(ui: PaneUI)
 end
 
 actions.redrawCanvasOnly = redrawCanvasOnly
-
-function actions.trackStageBox(which: string, ev: PaneEvent)
-    local cx = ev.clientX or 0
-    local cy = ev.clientY or 0
-    local ex = ev.x or 0
-    local ey = ev.y or 0
-    if cx > st.maxClientX then st.maxClientX = cx end
-    if cy > st.maxClientY then st.maxClientY = cy end
-    local left = cx - ex
-    local top = cy - ey
-    if which == "swarm" then
-        st.lastSwarmLeft = left
-        st.lastSwarmTop = top
-        if st.inspLeftX > left + 140 then
-            st.swarmBoxW = st.inspLeftX - left
-        elseif ex + 24 > st.swarmBoxW then
-            st.swarmBoxW = ex + 24
-        end
-
-        local estH = math.max(240, st.maxClientY - top - 16)
-        if ey + 24 > estH then estH = ey + 24 end
-        st.swarmBoxH = estH
-    end
-end
 
 function actions.openModal(ui: PaneUI, modalId: string)
     if closeModalTimer ~= nil then
@@ -313,8 +282,23 @@ function actions.setTab(ui: PaneUI, t: string)
 end
 
 function actions.selectRun(ui: PaneUI, rid: string)
+    st.selectedTernPane = nil
     st.selectedRunId = rid
+    if st.swarmMode == "3d" then
+        getSwarm3d().focusNode(ensureCam(), "run:" .. rid)
+    end
+
     ui.send("select_run", "click", rid)
+    renderFull(ui)
+end
+
+function actions.selectTernAgent(ui: PaneUI, paneId: string)
+    st.selectedTernPane = paneId
+    st.selectedRunId = ""
+    if st.swarmMode == "3d" then
+        getSwarm3d().focusNode(ensureCam(), "tern:" .. paneId)
+    end
+
     renderFull(ui)
 end
 
@@ -356,8 +340,9 @@ function actions.callTool(ui: PaneUI, toolName: string, args: { [string]: any })
 end
 
 function actions.resetSwarmCam(ui: PaneUI)
+    st.selectedTernPane = nil
     getSwarm3d().resetCam(ensureCam())
-    redrawCanvasOnly(ui)
+    renderFull(ui)
 end
 
 function actions.topSwarmCam(ui: PaneUI)
@@ -692,7 +677,7 @@ renderFull = function(ui: PaneUI)
                     st.ctxMenu = {
                         x = ev.x or 0,
                         y = ev.y or 0,
-                        target = getCtxMenu().resolveTarget(st, ev.target),
+                        target = getCtxMenu().resolveTarget(st, ev.target, ev.value),
                         subOpen = false,
                     }
                     renderFull(u)
@@ -707,7 +692,7 @@ renderFull = function(ui: PaneUI)
                 }),
                 h("nav", "hub-nav", { class = "hub-nav" }, navKids),
                 h("div", "hub-rf", { class = "hub-rail-foot" }, {
-                    h("span", "hub-vr", { class = "mono", text = "v1.0.2" }),
+                    h("span", "hub-vr", { class = "mono", text = "v1.0.3" }),
                 }),
             }),
             h("div", "hub-main", { class = "hub-main" }, {

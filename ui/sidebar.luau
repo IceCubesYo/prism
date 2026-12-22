@@ -36,15 +36,21 @@ local function render(ui: PaneUI)
     for i = 1, math.min(5, #ternAgents) do
         local a = ternAgents[i]
         local paneId = tostring(a.pane or "")
+        local agTitle = tostring(a.label or "")
+        if agTitle == "" then
+            agTitle = tostring(a.command or "omp") .. " #" .. paneId
+        end
+
         table.insert(agentNodes, h("button", "sb-ag-" .. paneId, {
             class = "sb-doc-btn",
+            attrs = { title = tostring(a.cwd or agTitle) },
             on = {
                 click = function(u)
                     u.send("focus_pane", "click", paneId)
                 end,
             },
         }, {
-            h("span", "sb-ag-n-" .. paneId, { class = "sb-ag-name", text = tostring(a.command or "omp") .. " #" .. paneId }),
+            h("span", "sb-ag-n-" .. paneId, { class = "sb-ag-name", text = agTitle }),
             h("span", "sb-ag-s-" .. paneId, { class = if a.state == "working" then "sb-live" else "sb-dim", text = tostring(a.state or "idle") }),
         }))
     end
@@ -67,7 +73,7 @@ local function render(ui: PaneUI)
         h("div", "sb-head", { class = "sb-head" }, {
             h("div", "sb-title-col", {}, {
                 h("div", "sb-title", { class = "sb-title", text = "Prism" }),
-                h("div", "sb-sub", { class = "sb-sub", text = "v1.0.2" }),
+                h("div", "sb-sub", { class = "sb-sub", text = "v1.0.3" }),
             }),
             h("button", "sb-open-btn", {
                 class = "sb-btn sb-btn-primary",

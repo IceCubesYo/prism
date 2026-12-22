@@ -2,6 +2,15 @@
 
 All notable changes to **Prism** are documented here.
 
+## 1.0.6
+
+### Improved
+- **Interactive Picture in picture (matching OMP)**: Interacting with any button, tab, control, card, or 3D canvas inside a floating Prism PiP card now immediately pops it from tilted `glance` mode into flat interactive `focus` mode (`720×420`) and executes your click, while keeping drag-and-fling working from the header strip and non-interactive surfaces.
+- **Responsive PiP layout**: Added container-query responsive sizing (`.hub-shell`) so the left rail, single-row stat strip, 3D Swarm Studio, and Vault split stay crisp and fully usable inside both `glance` (`480×280`) and `focus` (`720×420`) PiP cards.
+
+### Removed
+- Removed the **Toggle sidebar** entry from the Prism right-click context menu.
+
 ## 1.0.5
 
 ### Fixed

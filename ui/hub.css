@@ -9,6 +9,27 @@
     font-family: var(--sans);
     font-size: 13px;
     line-height: 1.45;
+    container-type: inline-size;
+    container-name: shell;
+}
+
+.hub-shell button,
+.hub-shell input,
+.hub-shell textarea,
+.hub-shell .canvas-wrap,
+.hub-shell .canvas-stage,
+.hub-shell .stat-card,
+.hub-shell .tern-agents-bar,
+.hub-shell .tbl-row,
+.hub-shell .kv-row,
+.hub-shell .card,
+.hub-shell .note-list-item,
+.hub-shell .vault-item,
+.hub-shell .vault-reader,
+.hub-shell .inspector,
+.hub-shell .sw,
+.hub-shell .tile {
+    pointer-events: auto;
 }
 
 .hub-rail {
@@ -85,6 +106,7 @@
     width: 100%;
     height: 30px;
     padding: 0 10px;
+    gap: 6px;
     border: none;
     border-radius: var(--r-chip);
     background: transparent;
@@ -98,6 +120,13 @@
     cursor: pointer;
     text-align: left;
     transition: background 110ms var(--ease), color 110ms var(--ease);
+}
+
+.hub-nav-btn > span:first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .hub-nav-btn:hover {
@@ -2178,18 +2207,14 @@
 }
 
 @container main (max-width: 780px) {
-    .stat-strip {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-
     .studio-split > .inspector {
-        width: 260px;
-        flex: 0 0 260px;
+        width: 220px;
+        flex: 0 0 220px;
     }
 
     .studio-split > .vault-list {
-        width: 220px;
-        flex: 0 0 220px;
+        width: 190px;
+        flex: 0 0 190px;
     }
 
     .break-grid {
@@ -2197,9 +2222,9 @@
     }
 }
 
-@container main (max-width: 600px) {
+@container main (max-width: 480px) {
     .stat-strip {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 
     .studio-split {
@@ -2208,14 +2233,14 @@
 
     .studio-split > .inspector {
         width: 100%;
-        flex: 0 0 240px;
+        flex: 0 0 180px;
         border-left: none;
         border-top: 1px solid var(--l1);
     }
 
     .studio-split > .vault-list {
         width: 100%;
-        flex: 0 0 200px;
+        flex: 0 0 150px;
         border-right: none;
         border-bottom: 1px solid var(--l1);
     }
@@ -2225,9 +2250,135 @@
     }
 }
 
+@container shell (max-width: 760px) {
+    .hub-rail {
+        width: 132px;
+    }
+
+    .hub-rail-head {
+        height: 36px;
+        padding: 0 10px;
+    }
+
+    .hub-nav {
+        padding: 6px;
+    }
+
+    .hub-nav-btn {
+        height: 26px;
+        padding: 0 8px;
+        font-size: 12px;
+    }
+
+    .hub-rail-foot {
+        padding: 6px 10px;
+    }
+
+    .hub-topbar {
+        height: 36px;
+        padding: 0 10px;
+    }
+
+    .hub-scope {
+        display: none;
+    }
+
+    .hub-body {
+        padding: 10px 10px 20px;
+    }
+
+    .hub-body.is-studio {
+        padding: 8px 10px 10px;
+        gap: 6px;
+    }
+
+    .stat-strip {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 5px;
+    }
+
+    .stat-card {
+        padding: 5px 7px;
+        gap: 1px;
+    }
+
+    .stat-val {
+        font-size: 13px;
+    }
+
+    .stat-lbl {
+        font-size: 9.5px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .tern-agents-bar {
+        padding: 4px 8px;
+    }
+
+    .canvas-wrap {
+        min-height: 140px;
+    }
+
+    .studio-split > .inspector {
+        width: 190px;
+        flex: 0 0 190px;
+    }
+
+    .studio-split > .vault-list {
+        width: 175px;
+        flex: 0 0 175px;
+    }
+
+    .vault-tags-foot {
+        display: none;
+    }
+}
+
+@container shell (max-width: 520px) {
+    .hub-rail {
+        width: 122px;
+    }
+
+    .hub-nav-btn {
+        height: 24px;
+        padding: 0 6px;
+        font-size: 11.5px;
+    }
+
+    .hub-sec-hd {
+        padding: 6px 6px 2px;
+    }
+
+    .hub-topbar {
+        padding: 0 8px;
+        gap: 6px;
+    }
+
+    .hub-title {
+        font-size: 12px;
+    }
+
+    .hub-body,
+    .hub-body.is-studio {
+        padding: 6px 8px;
+        gap: 5px;
+    }
+
+    .stat-strip {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 4px;
+    }
+
+    .studio-split > .inspector {
+        display: none;
+    }
+}
+
 @media (max-width: 760px) {
     .hub-rail {
-        width: 148px;
+        width: 136px;
     }
 
     .stat-strip {

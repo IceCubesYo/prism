@@ -463,6 +463,7 @@ local function collectPaneMeta(cx: WindowCx): (any, { [string]: any })
                     multi = multi,
                     zoomed = zoomed,
                     floating = p.floating == true,
+                    focused = p.focused == true,
                     cmds = cmds,
                 }
                 byPane[tostring(p.pane)] = entry
@@ -704,7 +705,11 @@ local function executeWinRequest(cx: WindowCx, req: any)
             pcall(function() cx.layout:focus(pid) end)
         end
 
-        if cmd == "toggle_sidebar" then
+        if cmd == "focus_self" then
+            if pid then
+                pcall(function() cx.layout:focus(pid) end)
+            end
+        elseif cmd == "toggle_sidebar" then
             toggleSidebar(cx)
         elseif cmd == "quick_run" then
             runQuickAgent(cx)
@@ -1120,7 +1125,7 @@ tern.chrome.widget("hub", {
             table.insert(card, {
                 id = "settings",
                 label = "Prism",
-                text = "v1.0.5",
+                text = "v1.0.6",
                 tone = "muted",
                 actions = {
                     { id = "settings", label = "Settings" },
@@ -1228,7 +1233,7 @@ end)
 
 tern.carly.context(function(_cx)
     return string.format(
-        "Prism v1.0.5 active (OMP-linked providers + Tern Disassembler): project=%s (%d vault docs, %d active agents, %d global routes). Use plugins['prism'].open(tab) to open native Prism.",
+        "Prism v1.0.6 active (OMP-linked providers + Tern Disassembler): project=%s (%d vault docs, %d active agents, %d global routes). Use plugins['prism'].open(tab) to open native Prism.",
         tostring(lastSummary.projectName or "general"),
         tonumber(lastSummary.noteCount) or 0,
         tonumber(lastSummary.activeRuns) or 0,

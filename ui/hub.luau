@@ -697,12 +697,6 @@ renderFull = function(ui: PaneUI)
             attrs = { tabindex = "0" },
             shortcuts = paneShortcuts,
             on = {
-                pointerdown = function(u, ev)
-                    if st.ctxMenu ~= nil and ev.button == "primary" then
-                        st.ctxMenu = nil
-                        renderFull(u)
-                    end
-                end,
                 contextmenu = function(u, ev)
                     st.ctxMenu = {
                         x = ev.x or 0,
@@ -722,7 +716,7 @@ renderFull = function(ui: PaneUI)
                 }),
                 h("nav", "hub-nav", { class = "hub-nav" }, navKids),
                 h("div", "hub-rf", { class = "hub-rail-foot" }, {
-                    h("span", "hub-vr", { class = "mono", text = "v1.0.5" }),
+                    h("span", "hub-vr", { class = "mono", text = "v1.0.6" }),
                 }),
             }),
             h("div", "hub-main", { class = "hub-main" }, {

@@ -26057,7 +26057,7 @@ var StdioServerTransport = class {
 
 // server.mjs
 var HERE = path6.dirname(fileURLToPath(import.meta.url));
-var VERSION = "1.0.5";
+var VERSION = "1.0.6";
 var VAULT_ONLY = process.argv.includes("--vault-only");
 var AUTHOR = "icecubes";
 var log5 = (...a) => console.error("[ai-hub]", ...a);

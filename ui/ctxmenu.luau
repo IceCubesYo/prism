@@ -365,7 +365,6 @@ local function buildRows(st: any, snap: any, model: any, actions: any): { any }
 
     local quickRunKey = lookupPrismKey(model, "quick_run", "alt+shift+q")
     local quickVaultKey = lookupPrismKey(model, "quick_vault", "alt+shift+s")
-    local sidebarKey = lookupPrismKey(model, "toggle_sidebar", "alt+shift+b")
 
     if st.tab == "swarm" then
         addItem("p-run", "play", "Run agent", quickRunKey, function(u)
@@ -456,9 +455,6 @@ local function buildRows(st: any, snap: any, model: any, actions: any): { any }
 
     addItem("p-ref", "refresh", "Refresh", "R", function(u)
         u.send("refresh", "click", "")
-    end)
-    addItem("p-sb", "sidebar", "Toggle sidebar", sidebarKey, function(u)
-        u.send("pane_cmd", "click", "toggle_sidebar")
     end)
 
     local projPath = tostring(snap and snap.vault and snap.vault.project and (snap.vault.project.workspacePath or snap.vault.project.path) or "")

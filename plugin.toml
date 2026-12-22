@@ -31,6 +31,11 @@ entry = "ui/sidebar.luau"
 styles = ["ui/sidebar.css"]
 modules = ["ui/dom.luau"]
 
+[ui.statusbar]
+entry = "ui/statusbar.luau"
+styles = ["ui/statusbar.css"]
+modules = ["ui/dom.luau"]
+
 [[blocks]]
 id = "hub"
 title = "Prism"

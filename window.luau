@@ -28,6 +28,7 @@ local COMMAND_SPECS: { CmdSpec } = {
 }
 
 local sidebarOpen = false
+local statusBtnMounted = false
 local lastWinReqSeq = (function(): number
     local ok, req = pcall(tern.kv.get, "win_req")
     if ok and type(req) == "table" and tonumber(req.seq) then
@@ -568,8 +569,86 @@ local function processWinRequests(cx: WindowCx)
     end
 end
 
+local function updateStatusButton(cx: WindowCx?)
+    if not statusBtnMounted then
+        return
+    end
+
+    local m: { [string]: any } = {
+        activeRuns = tonumber(lastSummary.activeRuns) or 0,
+        hubOpen = if cx then (findOpenHubPane(cx) ~= nil) else false,
+    }
+    pcall(tern.ui.update, "prism-btn", m)
+end
+
+local function mountStatusButton(cx: WindowCx?)
+    if statusBtnMounted then
+        updateStatusButton(cx)
+        return
+    end
+
+    local ok = pcall(tern.ui.mount, "prism-btn", {
+        ui = "statusbar",
+        slot = "statusbar.widget",
+        model = {
+            activeRuns = tonumber(lastSummary.activeRuns) or 0,
+            hubOpen = if cx then (findOpenHubPane(cx) ~= nil) else false,
+        },
+        event = function(ev, cx2)
+            if ev.key == "toggle_hub" then
+                local existing = findOpenHubPane(cx2)
+                if existing then
+                    pcall(function() cx2.layout:close(existing) end)
+                    updateStatusButton(nil)
+                else
+                    openNativeHub(cx2, "swarm", "beside")
+                    updateStatusButton(cx2)
+                end
+            elseif ev.key == "open_tab" then
+                openNativeHub(cx2, if ev.value ~= "" then ev.value else "swarm", "beside")
+            elseif ev.key == "toggle_sidebar" then
+                toggleSidebar(cx2)
+            elseif ev.key == "quick_run" then
+                runQuickAgent(cx2)
+            elseif ev.key == "quick_vault" then
+                runQuickVaultSearch(cx2)
+            end
+        end,
+        closed = function()
+            statusBtnMounted = false
+        end,
+    })
+    if ok then
+        statusBtnMounted = true
+    end
+end
+
+tern.files.button({
+    id = "open_prism",
+    title = "Open Prism",
+    icon = "prism",
+    run = function(files, cx)
+        local root = tostring(files and files.root or "")
+        if root ~= "" then
+            lastCwd = resolveProjectRoot(root)
+        end
+
+        openNativeHub(cx, "swarm", "beside")
+    end,
+})
+
+tern.on("window_start", function(cx)
+    mountStatusButton(cx)
+end)
+
 local function pollWindow(cx: WindowCx?)
     if cx then
+        if not statusBtnMounted then
+            mountStatusButton(cx)
+        else
+            updateStatusButton(cx)
+        end
+
         processWinRequests(cx)
         local rawCwd = focusedCwd(cx)
         local proj = resolveProjectRoot(rawCwd)
@@ -577,10 +656,14 @@ local function pollWindow(cx: WindowCx?)
         if proj ~= lastCwd or hasHub or sidebarOpen then
             lastCwd = proj
             syncMetaToHost(cx)
-            cx.hosts:send(nil, { action = "summary", project = proj }):next(function(data, _err, _cx2)
+            cx.hosts:send(nil, { action = "summary", project = proj }):next(function(data, _err, cx2)
                 if type(data) == "table" then
                     lastSummary = data
                     updateSidebarModel()
+                    if cx2 then
+                        updateStatusButton(cx2)
+                    end
+
                     tern.chrome.refresh()
                 end
             end)

@@ -767,30 +767,6 @@ tern.on("message", function(ev: HostMessage)
     return nil
 end)
 
-tern.chrome.widget("swarm", {
-    name = "Prism Swarm",
-    description = "Live Prism agents on this host",
-    icon = "prism",
-    styles = { "text" },
-    render = function()
-        if hostSummary.activeRuns > 0 then
-            return {
-                text = tostring(hostSummary.activeRuns) .. " live",
-                tone = "accent",
-                title = "Prism — " .. tostring(hostSummary.activeRuns) .. " running agent(s)",
-                command = "plugin.prism.swarm",
-            }
-        end
-
-        return {
-            text = "Prism",
-            tone = "muted",
-            title = "Prism — open native Prism pane",
-            command = "plugin.prism.open",
-        }
-    end,
-})
-
 tern.on("unload", function()
     unloading = true
     if pollTimer then

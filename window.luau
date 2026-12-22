@@ -28,6 +28,8 @@ local COMMAND_SPECS: { CmdSpec } = {
 }
 
 local sidebarOpen = false
+local widgetTab = "project"
+local lastDisasmBackend = "auto"
 local lastWinReqSeq = (function(): number
     local ok, req = pcall(tern.kv.get, "win_req")
     if ok and type(req) == "table" and tonumber(req.seq) then
@@ -254,6 +256,7 @@ local function syncMetaToHost(cx: WindowCx)
     lastAgents = collectTernAgents(cx)
     local kbs = collectKeybinds(cx)
     local td = collectTernDisasm(cx)
+    lastDisasmBackend = tostring(td.backend or "auto")
     cx.hosts:send(nil, { action = "sync_window_meta", keybinds = kbs, ternAgents = lastAgents, ternDisasm = td })
 end
 
@@ -625,43 +628,154 @@ tern.on("focus", function(_ev, cx)
     end
 end)
 
+local function plural(n: number, one: string, many: string): string
+    return tostring(n) .. " " .. (if n == 1 then one else many)
+end
+
+local function disasmLabel(backend: string): string
+    local b = string.lower(backend)
+    if b == "ida" then return "IDA Pro" end
+    if b == "ghidra" then return "Ghidra" end
+    if b == "binja" or b == "binaryninja" then return "Binary Ninja" end
+    if b == "static" then return "Static" end
+    return "Auto"
+end
+
 tern.chrome.widget("hub", {
     name = "Prism",
-    description = "Active project Swarm & Vault status with quick actions",
+    description = "Project Swarm & Vault status with quick jump controls",
     icon = "prism",
-    styles = { "text" },
+    styles = { "text", "ring", "bar" },
     render = function(_pane)
         local active = tonumber(lastSummary.activeRuns) or 0
+        local total = tonumber(lastSummary.totalRuns) or 0
         local docs = tonumber(lastSummary.noteCount) or 0
-        local proj = tostring(lastSummary.projectName or "Project")
-        return {
-            text = if active > 0 then (tostring(active) .. " live · " .. tostring(docs) .. " docs") else ("Prism · " .. tostring(docs) .. " docs"),
-            tone = if active > 0 then "accent" else nil,
-            command = "plugin.prism.open",
-            card = {
-                { text = "This project", label = proj, heading = true },
-                {
-                    id = "proj",
-                    label = "Workspace",
-                    text = tostring(active) .. " live / " .. tostring(lastSummary.totalRuns or 0) .. " runs · " .. tostring(docs) .. " vault docs",
-                    actions = {
-                        { id = "swarm", label = "Swarm" },
-                        { id = "vault", label = "Vault" },
-                        { id = "sidebar", label = "Sidebar" },
-                    },
-                },
-                { text = "Global", label = "All projects", heading = true },
-                {
-                    id = "glob",
-                    label = "Config",
-                    text = tostring(lastSummary.routesCount or 22) .. " routes · " .. tostring(lastSummary.mcpsCount or 0) .. " MCPs",
-                    actions = {
-                        { id = "providers", label = "Providers" },
-                        { id = "routing", label = "Routing" },
-                        { id = "settings", label = "Keybinds" },
-                    },
+        local proj = tostring(lastSummary.projectName or "")
+        if proj == "" then proj = "Project" end
+        local providers = tonumber(lastSummary.readyProvidersCount) or 0
+        local routes = tonumber(lastSummary.routesCount) or 22
+        local mcps = tonumber(lastSummary.mcpsCount) or 0
+        local notes = tonumber(lastSummary.notesCount) or 0
+
+        local barText = "Prism"
+        if active > 0 then
+            barText = if docs > 0 then (tostring(active) .. " live · " .. plural(docs, "doc", "docs")) else ("Prism · " .. tostring(active) .. " live")
+        elseif docs > 0 then
+            barText = "Prism · " .. plural(docs, "doc", "docs")
+        end
+
+        local card: { WidgetCardRow } = {
+            {
+                id = "tab",
+                tabs = true,
+                actions = {
+                    { id = "project", label = "Project", selected = widgetTab == "project" },
+                    { id = "global", label = "Global", selected = widgetTab == "global" },
                 },
             },
+        }
+
+        if widgetTab == "global" then
+            table.insert(card, { heading = true, text = "Workspace", label = "All projects" })
+            table.insert(card, {
+                id = "providers",
+                label = "Providers",
+                text = if providers > 0 then plural(providers, "OMP account", "OMP accounts") else "OMP linked",
+                actions = { { id = "providers", label = "Open" } },
+            })
+            table.insert(card, {
+                id = "routing",
+                label = "Routing",
+                text = plural(routes, "route", "routes"),
+                actions = { { id = "routing", label = "Edit" } },
+            })
+            table.insert(card, {
+                id = "disassembler",
+                label = "Disassembler",
+                text = disasmLabel(lastDisasmBackend),
+                actions = { { id = "disassembler", label = "Open" } },
+            })
+            table.insert(card, {
+                id = "mcps",
+                label = "MCPs",
+                text = if mcps > 0 then plural(mcps, "server", "servers") else "None",
+                tone = if mcps > 0 then nil else "muted",
+                actions = { { id = "mcps", label = "Open" } },
+            })
+            table.insert(card, {
+                id = "notes",
+                label = "Notes",
+                text = if notes > 0 then plural(notes, "active note", "active notes") else "None",
+                tone = if notes > 0 then nil else "muted",
+                actions = { { id = "notes", label = "Edit" } },
+            })
+            table.insert(card, {
+                id = "settings",
+                label = "Prism",
+                text = "v1.0.1",
+                tone = "muted",
+                actions = {
+                    { id = "settings", label = "Settings" },
+                    { id = "share", label = "Share" },
+                },
+            })
+        else
+            table.insert(card, { heading = true, text = "This project", label = proj })
+            table.insert(card, {
+                id = "swarm",
+                label = "Swarm",
+                text = if active > 0 then (tostring(active) .. " live · " .. plural(total, "run", "runs")) else ("Idle · " .. plural(total, "run", "runs")),
+                tone = if active > 0 then "accent" else "muted",
+                actions = { { id = "swarm", label = "Open" } },
+            })
+            if type(lastSummary.recentRuns) == "table" and #lastSummary.recentRuns > 0 then
+                local top = lastSummary.recentRuns[1]
+                if type(top) == "table" and tostring(top.status or "") == "running" then
+                    local cat = tostring(top.category or "agent")
+                    local mod = tostring(top.model or "")
+                    table.insert(card, {
+                        label = "Active",
+                        text = if mod ~= "" then (cat .. " · " .. mod) else cat,
+                        tone = "accent",
+                    })
+                end
+            end
+            table.insert(card, {
+                id = "vault",
+                label = "Vault",
+                text = plural(docs, "doc", "docs"),
+                actions = {
+                    { id = "vault", label = "Open" },
+                    { id = "quick_vault", label = "Search" },
+                },
+            })
+            if #lastAgents > 0 then
+                table.insert(card, {
+                    id = "agents",
+                    label = "Panes",
+                    text = plural(#lastAgents, "agent pane", "agent panes"),
+                    tone = "ok",
+                    actions = { { id = "focus_agent", label = "Focus" } },
+                })
+            end
+            table.insert(card, {
+                id = "quick",
+                label = "Quick",
+                text = "",
+                actions = {
+                    { id = "quick_run", label = "Run agent" },
+                    { id = "usage", label = "Usage" },
+                    { id = "sidebar", label = "Sidebar" },
+                },
+            })
+        end
+
+        return {
+            text = barText,
+            tone = if active > 0 then "accent" else nil,
+            value = if active > 0 then math.min(1, active / 4) else 0,
+            command = "plugin.prism.open",
+            card = card,
         }
     end,
 })
@@ -680,8 +794,23 @@ end)
 
 tern.on("widget_action", function(ev, cx)
     if ev.widget ~= "hub" then return false end
-    if ev.act == "sidebar" then
+    if ev.row == "tab" then
+        widgetTab = if ev.act == "global" then "global" else "project"
+        tern.chrome.refresh()
+        return true
+    elseif ev.act == "sidebar" then
         toggleSidebar(cx)
+        return true
+    elseif ev.act == "quick_run" then
+        runQuickAgent(cx)
+        return true
+    elseif ev.act == "focus_agent" then
+        if #lastAgents > 0 and lastAgents[1].pane then
+            pcall(function() cx.layout:focus(lastAgents[1].pane) end)
+        end
+        return true
+    elseif ev.act == "quick_vault" then
+        runQuickVaultSearch(cx)
         return true
     end
 
@@ -691,7 +820,7 @@ end)
 
 tern.carly.context(function(_cx)
     return string.format(
-        "Prism v1.0.0 active (OMP-linked providers + Tern Disassembler): project=%s (%d vault docs, %d active agents, %d global routes). Use plugins['prism'].open(tab) to open native Prism.",
+        "Prism v1.0.1 active (OMP-linked providers + Tern Disassembler): project=%s (%d vault docs, %d active agents, %d global routes). Use plugins['prism'].open(tab) to open native Prism.",
         tostring(lastSummary.projectName or "general"),
         tonumber(lastSummary.noteCount) or 0,
         tonumber(lastSummary.activeRuns) or 0,

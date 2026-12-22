@@ -1,0 +1,43 @@
+schema = 1
+id = "prism"
+name = "Prism"
+version = "1.0.0"
+description = "Native Tern Multi-AI Orchestrator"
+icon = "prism"
+service = "host.luau"
+window = "window.luau"
+styles = ["chrome.css"]
+
+[icons]
+prism = "icons/prism.svg"
+
+[ui.main]
+entry = "ui/hub.luau"
+styles = ["ui/hub.css"]
+modules = [
+  "ui/dom.luau",
+  "ui/util.luau",
+  "ui/swarm3d.luau",
+  "ui/vaultgraph.luau",
+  "ui/view_swarm.luau",
+  "ui/view_vault.luau",
+  "ui/view_disasm.luau",
+  "ui/view_global.luau",
+  "ui/view_meta.luau",
+]
+
+[ui.sidebar]
+entry = "ui/sidebar.luau"
+styles = ["ui/sidebar.css"]
+modules = ["ui/dom.luau"]
+
+[[blocks]]
+id = "hub"
+title = "Prism"
+icon = "prism"
+ui = "main"
+palette = false
+
+[[lenses]]
+id = "worker"
+match = ["*run-worker.mjs*", "*run-swarm.mjs*"]

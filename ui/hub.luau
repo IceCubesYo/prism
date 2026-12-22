@@ -4,6 +4,7 @@ local h = dom.h
 
 local _swarm3d: any = nil
 local _vgraph: any = nil
+local _ctxmenu: any = nil
 local _viewSwarm: any = nil
 local _viewVault: any = nil
 local _viewDisasm: any = nil
@@ -18,6 +19,11 @@ end
 local function getVgraph(): any
     if not _vgraph then _vgraph = require("vaultgraph") end
     return _vgraph
+end
+
+local function getCtxMenu(): any
+    if not _ctxmenu then _ctxmenu = require("ctxmenu") end
+    return _ctxmenu
 end
 
 local function getViewSwarm(): any
@@ -105,6 +111,8 @@ local st: any = {
     modal = nil,
     closingModal = false,
     modalStamp = 1,
+    ctxMenu = nil,
+    ctxTargets = {},
     viewEntering = false,
     swarmBoxW = 780,
     swarmBoxH = 620,
@@ -247,6 +255,7 @@ function actions.openModal(ui: PaneUI, modalId: string)
         closeModalTimer = nil
     end
 
+    st.ctxMenu = nil
     st.closingModal = false
     st.modal = modalId
     st.modalStamp += 1
@@ -280,6 +289,7 @@ function actions.setTab(ui: PaneUI, t: string)
 
     st.tab = t
     st.modal = nil
+    st.ctxMenu = nil
     st.closingModal = false
     st.viewEntering = true
     if t == "vault" and st.vaultMode == "graph" then
@@ -345,6 +355,54 @@ function actions.callTool(ui: PaneUI, toolName: string, args: { [string]: any })
     ui.send("tool", toolName, U.jsonEncode(args or {}))
 end
 
+function actions.resetSwarmCam(ui: PaneUI)
+    getSwarm3d().resetCam(ensureCam())
+    redrawCanvasOnly(ui)
+end
+
+function actions.topSwarmCam(ui: PaneUI)
+    getSwarm3d().setTopView(ensureCam())
+    renderFull(ui)
+end
+
+function actions.toggleSwarmOrbit(ui: PaneUI)
+    local cam = ensureCam()
+    cam.autoOrbit = not cam.autoOrbit
+    renderFull(ui)
+end
+
+function actions.fitVaultGraph(ui: PaneUI)
+    getVgraph().fitView(ensureVgraph(), false)
+    redrawCanvasOnly(ui)
+end
+
+function actions.toggleVaultDrift(ui: PaneUI)
+    local vg = ensureVgraph()
+    vg.drift = not vg.drift
+    renderFull(ui)
+end
+
+function actions.toggleVaultGhost(ui: PaneUI)
+    local vg = ensureVgraph()
+    vg.showGhost = not vg.showGhost
+    vg.sig = ""
+    getVgraph().sync(vg, curModel.vaultGraph)
+    renderFull(ui)
+end
+
+function actions.toggleVaultMode(ui: PaneUI)
+    if st.vaultMode == "graph" then
+        st.vaultMode = "explorer"
+    else
+        st.vaultMode = "graph"
+        local vgs = ensureVgraph()
+        vgs.needBloom = true
+        vgs.needFit = true
+    end
+
+    actions.redraw(ui)
+end
+
 local function tabCounts(snap: any): { [string]: string }
     local provReady = 0
     if type(snap and snap.providers) == "table" then
@@ -400,6 +458,7 @@ local function tabCounts(snap: any): { [string]: string }
 end
 
 renderFull = function(ui: PaneUI)
+    st.ctxTargets = {}
     local snap = curModel and curModel.snapshot
     local cnt = tabCounts(snap)
     local projName = tostring(snap and snap.vault and snap.vault.project and snap.vault.project.name or curModel.projectName or "Active project")
@@ -607,15 +666,40 @@ renderFull = function(ui: PaneUI)
         { chord = "9", action = "tab_settings", label = "Prism: Settings & Keybinds tab", category = "Prism", fn = function(u) actions.setTab(u, "settings") end },
         { chord = "0", action = "tab_share", label = "Prism: Share tab", category = "Prism", fn = function(u) actions.setTab(u, "share") end },
         { chord = "r", action = "hub_refresh", label = "Prism: Refresh", category = "Prism", fn = function(u) u.send("refresh", "click", "") end },
-        { chord = "escape", action = "hub_escape", fn = function(u) if st.modal then actions.closeModal(u) end end },
+        { chord = "escape", action = "hub_escape", fn = function(u)
+            if st.ctxMenu ~= nil then
+                st.ctxMenu = nil
+                renderFull(u)
+            elseif st.modal then
+                actions.closeModal(u)
+            end
+        end },
     }
 
-    renderer:render(ui, {
+    local rootNodes: { dom.VNode } = {
         h("div", "hub-shell", {
             class = "hub-shell",
             attrs = { tabindex = "0" },
             shortcuts = paneShortcuts,
+            on = {
+                pointerdown = function(u, ev)
+                    if st.ctxMenu ~= nil and ev.button == "primary" then
+                        st.ctxMenu = nil
+                        renderFull(u)
+                    end
+                end,
+                contextmenu = function(u, ev)
+                    st.ctxMenu = {
+                        x = ev.x or 0,
+                        y = ev.y or 0,
+                        target = getCtxMenu().resolveTarget(st, ev.target),
+                        subOpen = false,
+                    }
+                    renderFull(u)
+                end,
+            },
         }, {
+            h("div", "ctx-pin", { class = "ctx-pin" }),
             h("aside", "hub-rail", { class = "hub-rail" }, {
                 h("div", "hub-rh", { class = "hub-rail-head" }, {
                     h("span", "hub-ico", { class = "hub-logo", svg = PRISM_SVG }),
@@ -623,7 +707,7 @@ renderFull = function(ui: PaneUI)
                 }),
                 h("nav", "hub-nav", { class = "hub-nav" }, navKids),
                 h("div", "hub-rf", { class = "hub-rail-foot" }, {
-                    h("span", "hub-vr", { class = "mono", text = "v1.0.1" }),
+                    h("span", "hub-vr", { class = "mono", text = "v1.0.2" }),
                 }),
             }),
             h("div", "hub-main", { class = "hub-main" }, {
@@ -637,7 +721,15 @@ renderFull = function(ui: PaneUI)
                 h("div", "hub-bd", { class = bodyClass }, bodyKids),
             }),
         }),
-    })
+    }
+
+    if st.ctxMenu ~= nil then
+        for _, mn in getCtxMenu().render(st, snap, curModel, actions) do
+            table.insert(rootNodes, mn)
+        end
+    end
+
+    renderer:render(ui, rootNodes)
 end
 
 return {

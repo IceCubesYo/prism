@@ -317,6 +317,10 @@ function M.renderRouting(st: any, snap: any, model: any, actions: any): { dom.VN
 
             for _, am in attached do table.insert(mcpNames, tostring(am.id)) end
             local fbTxt = if type(fb) == "table" and fb.provider then (tostring(fb.provider) .. " · " .. tostring(fb.model or "default")) else "None (denies)"
+            if type(st.ctxTargets) == "table" then
+                st.ctxTargets["rt-r-" .. cid] = { kind = "route", id = cid, cat = c }
+            end
+
             table.insert(rows, h("div", "rt-r-" .. cid, { class = "tbl-row g-routes-full" }, {
                 h("div", "rt-c1-" .. cid, { class = "min-w-0" }, {
                     h("div", "rt-n-" .. cid, { class = "cell-main truncate", text = tostring(c.label or cid) }),
@@ -648,6 +652,10 @@ function M.renderMcps(st: any, snap: any, actions: any): { dom.VNode }
         local m = mcps[mid]
         local statusCls = if m.status == "online" or m.status == "ready" then "t-ok" elseif m.status == "missing" then "t-bad" else "t-dim"
         local statusTxt = tostring(m.status or "unchecked") .. (if m.toolCount then (" · " .. tostring(m.toolCount) .. "t") else "")
+        if type(st.ctxTargets) == "table" then
+            st.ctxTargets["mcp-r-" .. mid] = { kind = "mcp", id = mid, mcp = m }
+        end
+
         table.insert(rows, h("div", "mcp-r-" .. mid, { class = "tbl-row g-mcps" }, {
             h("div", "mcp-c1-" .. mid, { class = "min-w-0" }, {
                 h("div", "mcp-n-" .. mid, { class = "cell-main truncate", text = tostring(m.name or mid) }),
@@ -870,6 +878,10 @@ function M.renderNotes(st: any, snap: any, model: any, actions: any): { dom.VNod
             local isSel = (not st.noteIsNew) and (nid == activeId)
             local isOn = n.enabled ~= false
             local metaTxt = tostring(n.scope or "global") .. " · " .. tostring(countLines(bodyTxt)) .. "L · " .. U.fmtBytes(#bodyTxt)
+            if type(st.ctxTargets) == "table" then
+                st.ctxTargets["nt-row-" .. nid] = { kind = "global-note", note = n }
+            end
+
             table.insert(listKids, h("div", "nt-row-" .. nid, {
                 class = if isSel then "note-list-item is-active" else "note-list-item",
             }, {

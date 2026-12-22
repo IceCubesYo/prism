@@ -1,7 +1,7 @@
 schema = 1
 id = "prism"
 name = "Prism"
-version = "1.0.1"
+version = "1.0.2"
 description = "Native Tern Multi-AI Orchestrator"
 icon = "prism"
 service = "host.luau"
@@ -17,6 +17,7 @@ styles = ["ui/hub.css"]
 modules = [
   "ui/dom.luau",
   "ui/util.luau",
+  "ui/ctxmenu.luau",
   "ui/swarm3d.luau",
   "ui/vaultgraph.luau",
   "ui/view_swarm.luau",

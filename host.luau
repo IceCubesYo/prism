@@ -35,7 +35,7 @@ type BlockState = {
 }
 
 local openBlocks: { [number]: BlockState } = {}
-local windowMeta: { keybinds: { any }, ternAgents: { any }, ternDisasm: { [string]: any } } = { keybinds = {}, ternAgents = {}, ternDisasm = {} }
+local windowMeta: { keybinds: { any }, ternAgents: { any }, ternDisasm: { [string]: any }, paneMeta: any, paneMetaByPane: { [string]: any } } = { keybinds = {}, ternAgents = {}, ternDisasm = {}, paneMeta = nil, paneMetaByPane = {} }
 local hostSummary = { activeRuns = 0, totalRuns = 0, projectName = "", noteCount = 0 }
 local winReqSeq = (function(): number
     local ok, req = pcall(tern.kv.get, "win_req")
@@ -455,6 +455,9 @@ tern.block.define("hub", {
         end
 
         return {
+            pane = bs.pane,
+            os = tern.runtime.os,
+            paneMeta = (windowMeta.paneMetaByPane and windowMeta.paneMetaByPane[tostring(bs.pane)]) or windowMeta.paneMeta,
             tab = bs.tab,
             cols = bs.cols or cx.cols,
             rows = bs.rows or cx.rows,
@@ -595,6 +598,20 @@ tern.block.define("hub", {
                 cx:copy(v)
                 cx:toast("info", "Copied", "Copied to clipboard.")
             end
+        elseif k == "copy_pane_id" then
+            local pidTxt = tostring(bs.pane)
+            cx:copy(pidTxt)
+            cx:toast("info", "Copied pane ID", "#" .. pidTxt)
+        elseif k == "pane_cmd" then
+            if v ~= "" then
+                emitWindowReq("pane_cmd", tostring(bs.pane) .. "|" .. v)
+            end
+        elseif k == "restart_rpc" then
+            restartAttempts = 0
+            stopRpc()
+            startRpc()
+            cx:toast("info", "Prism engine restarted")
+            refreshAllBlocks()
         elseif k == "open_url" then
             if v ~= "" then cx:open(v) end
         elseif k == "browse_fs" then
@@ -714,6 +731,8 @@ tern.on("message", function(ev: HostMessage)
         if type(d.keybinds) == "table" then windowMeta.keybinds = d.keybinds end
         if type(d.ternAgents) == "table" then windowMeta.ternAgents = d.ternAgents end
         if type(d.ternDisasm) == "table" then windowMeta.ternDisasm = d.ternDisasm end
+        if type(d.paneMeta) == "table" then windowMeta.paneMeta = d.paneMeta end
+        if type(d.paneMetaByPane) == "table" then windowMeta.paneMetaByPane = d.paneMetaByPane end
         for _, bs in openBlocks do
             bs.cx:render()
         end

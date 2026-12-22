@@ -201,9 +201,10 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
                 svg = svgMarkup,
                 on = {
                     pointerdown = function(_u, ev)
+                        if ev.button == "secondary" then return end
                         actions.trackStageBox("swarm", ev)
                         st.cam.dragging = true
-                        st.cam.dragPan = (ev.shift == true) or (ev.button == "secondary") or (ev.button == "middle")
+                        st.cam.dragPan = (ev.shift == true) or (ev.button == "middle")
                         st.cam.dragMoved = false
                         st.cam.startX = ev.x or 0
                         st.cam.startY = ev.y or 0
@@ -314,6 +315,10 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
             local rid = tostring(r.id)
             local isSel = rid == selId
             local stCls = if r.status == "running" then "t-live" elseif r.status == "ok" then "t-ok" else "t-bad"
+            if type(st.ctxTargets) == "table" then
+                st.ctxTargets["sw-run-" .. rid] = { kind = "swarm-run", run = r }
+            end
+
             table.insert(cards, h("div", "sw-card-" .. rid, {
                 class = (if isSel then "card is-selected" else "card") .. (if r.status == "running" then " is-running" else ""),
                 motion = { flip = 220, bounce = 0.05 },
@@ -352,6 +357,10 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
             local isSel = rid == selId
             local tok = if type(r.tokens) == "table" then ((tonumber(r.tokens["in"]) or 0) + (tonumber(r.tokens.cache) or 0) + (tonumber(r.tokens.out) or 0)) else 0
             local stCls = if r.status == "running" then "t-live" elseif r.status == "ok" then "t-ok" else "t-bad"
+            if type(st.ctxTargets) == "table" then
+                st.ctxTargets["sw-run-" .. rid] = { kind = "swarm-run", run = r }
+            end
+
             table.insert(rows, h("div", "sw-tr-" .. rid, {
                 class = if isSel then "tbl-row g-runs is-selected" else "tbl-row g-runs",
                 on = { click = function(u)

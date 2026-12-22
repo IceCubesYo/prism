@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const VERSION = "1.0.1";
+export const VERSION = "1.0.2";
 
 const OMP_PROVIDER_RE = /^[a-z0-9][a-z0-9_.:-]{0,63}$/i;
 const PERMISSION_MODES = ["bypassPermissions", "acceptEdits", "default"];

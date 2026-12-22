@@ -30,6 +30,7 @@ local COMMAND_SPECS: { CmdSpec } = {
 local sidebarOpen = false
 local widgetTab = "project"
 local lastDisasmBackend = "auto"
+local lastMetaSyncAt = 0
 local lastWinReqSeq = (function(): number
     local ok, req = pcall(tern.kv.get, "win_req")
     if ok and type(req) == "table" and tonumber(req.seq) then
@@ -252,12 +253,91 @@ local function collectTernDisasm(cx: WindowCx): { [string]: any }
     return out
 end
 
+local PANE_MENU_CMDS = {
+    "split_right",
+    "split_down",
+    "pip",
+    "zoom",
+    "move_pane_to_tab",
+    "move_pane_to_session",
+    "move_pane_to_window",
+    "park_pane",
+    "close_pane",
+    "copy_pane_id",
+}
+
+local function collectPaneMeta(cx: WindowCx): (any, { [string]: any })
+    local cmds: { [string]: { available: boolean, key: string } } = {}
+    for _, id in PANE_MENU_CMDS do
+        local okD, desc = pcall(function() return cx.actions:describe(id) end)
+        if okD and type(desc) == "table" then
+            local k = ""
+            if type(desc.keys) == "table" and type(desc.keys[1]) == "string" then
+                k = desc.keys[1]
+            end
+
+            cmds[id] = { available = desc.available ~= false, key = k }
+        end
+    end
+
+    local tabsById: { [number]: any } = {}
+    local okT, tabs = pcall(function() return cx.session:tabs() end)
+    if okT and type(tabs) == "table" then
+        for _, t in tabs do
+            if type(t) == "table" and t.id then
+                tabsById[t.id] = t
+            end
+        end
+    end
+
+    local byPane: { [string]: any } = {}
+    local firstMeta: any = { os = tern.runtime.os, multi = false, zoomed = false, floating = false, cmds = cmds }
+    local okP, panes = pcall(function() return cx.session:panes() end)
+    if okP and type(panes) == "table" then
+        for _, p in panes do
+            if type(p) == "table" and p.pane and (p.block == BLOCK_KIND or string.find(p.title or "", "^Prism")) then
+                local tabId = p.tab
+                if tabId == nil then
+                    local okTab, tid = pcall(function() return cx.session:tab_of(p.pane) end)
+                    if okTab then tabId = tid end
+                end
+
+                local tInfo = if tabId then tabsById[tabId] else nil
+                local multi = if tInfo and tonumber(tInfo.panes) then (tonumber(tInfo.panes) :: number) > 1 else false
+                local zoomed = false
+                if tabId then
+                    local okL, lay = pcall(function() return cx.session:layout(tabId) end)
+                    if okL and type(lay) == "table" and lay.zoomed == true then
+                        zoomed = true
+                    end
+                end
+
+                local entry = {
+                    pane = p.pane,
+                    os = tern.runtime.os,
+                    multi = multi,
+                    zoomed = zoomed,
+                    floating = p.floating == true,
+                    cmds = cmds,
+                }
+                byPane[tostring(p.pane)] = entry
+                if firstMeta.pane == nil then
+                    firstMeta = entry
+                end
+            end
+        end
+    end
+
+    return firstMeta, byPane
+end
+
 local function syncMetaToHost(cx: WindowCx)
     lastAgents = collectTernAgents(cx)
     local kbs = collectKeybinds(cx)
     local td = collectTernDisasm(cx)
+    local pMeta, pMetaByPane = collectPaneMeta(cx)
     lastDisasmBackend = tostring(td.backend or "auto")
-    cx.hosts:send(nil, { action = "sync_window_meta", keybinds = kbs, ternAgents = lastAgents, ternDisasm = td })
+    cx.hosts:send(nil, { action = "sync_window_meta", keybinds = kbs, ternAgents = lastAgents, ternDisasm = td, paneMeta = pMeta, paneMetaByPane = pMetaByPane })
 end
 
 local function findOpenHubPane(cx: WindowCx): number?
@@ -453,6 +533,48 @@ local function processWinRequests(cx: WindowCx)
     if act == "focus_pane" then
         local pid = tonumber(payload)
         if pid then cx.layout:focus(pid) end
+    elseif act == "pane_cmd" then
+        local paneStr, cmd = string.match(payload, "^([^|]+)|(.*)$")
+        if not cmd then
+            cmd = payload
+        end
+
+        local pid = tonumber(paneStr)
+        if pid and cx.session:focused() ~= pid then
+            pcall(function() cx.layout:focus(pid) end)
+        end
+
+        if cmd == "toggle_sidebar" then
+            toggleSidebar(cx)
+        elseif cmd == "quick_run" then
+            runQuickAgent(cx)
+        elseif cmd == "quick_vault" then
+            runQuickVaultSearch(cx)
+        elseif cmd == "pip" and pid then
+            local okP, pinfo = pcall(function() return cx.session:pane(pid) end)
+            if okP and type(pinfo) == "table" and pinfo.floating == true then
+                local okD = pcall(function() cx.layout:dock(pid) end)
+                if not okD then
+                    pcall(function() cx:command("pip") end)
+                end
+            else
+                local okF = pcall(function() cx:command("pip") end)
+                if not okF then
+                    pcall(function() cx.layout:float(pid) end)
+                end
+            end
+        elseif cmd and cmd ~= "" then
+            local okCmd, errCmd = pcall(function() cx:command(cmd) end)
+            if not okCmd then
+                local okAct, errAct = pcall(function() cx:action(cmd) end)
+                if not okAct then
+                    tern.log.warn("pane_cmd failed:", cmd, tostring(errCmd), tostring(errAct))
+                end
+            end
+        end
+
+        lastMetaSyncAt = tern.now()
+        syncMetaToHost(cx)
     elseif act == "open_tern_settings" then
         pcall(function() cx:command("preferences") end)
     elseif act == "open_disasm_file" then
@@ -591,8 +713,11 @@ local function pollWindow(cx: WindowCx?)
         local rawCwd = focusedCwd(cx)
         local proj = resolveProjectRoot(rawCwd)
         local hasHub = findOpenHubPane(cx) ~= nil
-        if proj ~= lastCwd or hasHub or sidebarOpen then
+        local now = tern.now()
+        local due = (now - lastMetaSyncAt) >= 2500
+        if proj ~= lastCwd or ((hasHub or sidebarOpen) and due) then
             lastCwd = proj
+            lastMetaSyncAt = now
             syncMetaToHost(cx)
             cx.hosts:send(nil, { action = "summary", project = proj }):next(function(data)
                 if type(data) == "table" then
@@ -604,9 +729,37 @@ local function pollWindow(cx: WindowCx?)
         end
     end
 
-    local delay = if findOpenHubPane and cx and findOpenHubPane(cx) ~= nil then 250 else 3500
+    local delay = if findOpenHubPane and cx and findOpenHubPane(cx) ~= nil then 50 else 3500
     tern.timer(delay, pollWindow)
 end
+
+tern.on("float_moved", function(_ev, cx)
+    if findOpenHubPane(cx) ~= nil then
+        lastMetaSyncAt = tern.now()
+        syncMetaToHost(cx)
+    end
+end)
+
+tern.on("zoom_changed", function(_ev, cx)
+    if findOpenHubPane(cx) ~= nil then
+        lastMetaSyncAt = tern.now()
+        syncMetaToHost(cx)
+    end
+end)
+
+tern.on("pane_created", function(_ev, cx)
+    if findOpenHubPane(cx) ~= nil then
+        lastMetaSyncAt = tern.now()
+        syncMetaToHost(cx)
+    end
+end)
+
+tern.on("pane_closed", function(_ev, cx)
+    if findOpenHubPane(cx) ~= nil then
+        lastMetaSyncAt = tern.now()
+        syncMetaToHost(cx)
+    end
+end)
 
 tern.on("focus", function(_ev, cx)
     local rawCwd = focusedCwd(cx)
@@ -712,7 +865,7 @@ tern.chrome.widget("hub", {
             table.insert(card, {
                 id = "settings",
                 label = "Prism",
-                text = "v1.0.1",
+                text = "v1.0.2",
                 tone = "muted",
                 actions = {
                     { id = "settings", label = "Settings" },
@@ -820,7 +973,7 @@ end)
 
 tern.carly.context(function(_cx)
     return string.format(
-        "Prism v1.0.1 active (OMP-linked providers + Tern Disassembler): project=%s (%d vault docs, %d active agents, %d global routes). Use plugins['prism'].open(tab) to open native Prism.",
+        "Prism v1.0.2 active (OMP-linked providers + Tern Disassembler): project=%s (%d vault docs, %d active agents, %d global routes). Use plugins['prism'].open(tab) to open native Prism.",
         tostring(lastSummary.projectName or "general"),
         tonumber(lastSummary.noteCount) or 0,
         tonumber(lastSummary.activeRuns) or 0,

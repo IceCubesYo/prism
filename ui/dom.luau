@@ -12,6 +12,7 @@ export type VNode = {
     canvas: { { any } }?,
     split: { first: string, grip: string, second: string, bp: number, column: boolean }?,
     layer: { tier: "modal" | "sheet" | "menu" | "popover" | "tooltip" | "hidden", trap: ("modal" | "stage" | "none")?, focus: string? }?,
+    anchor: { target: string, side: string?, gap: number?, margin: number?, sizing: string?, point: { number }?, rect: { number }?, offset: { number }?, dismiss: boolean? }?,
     motion: { flip: number?, bounce: number?, exit: number? }?,
     on: { [string]: (PaneUI, PaneEvent) -> () }?,
     shortcuts: { { chord: string, action: string, label: string?, category: string?, fn: (PaneUI, PaneEvent) -> () } }?,
@@ -32,6 +33,7 @@ type Mounted = {
     embedKind: string?,
     embedSource: string?,
     layerTier: string?,
+    anchorSig: string?,
     splitKey: string?,
     motionSet: boolean,
     bound: { [string]: boolean },
@@ -66,6 +68,7 @@ function dom.h(tag: string, key: string, props: { [string]: any }?, children: { 
         canvas = p.canvas,
         split = p.split,
         layer = p.layer,
+        anchor = p.anchor,
         motion = p.motion,
         on = p.on,
         shortcuts = p.shortcuts,
@@ -115,6 +118,7 @@ local function reconcileNode(self: Renderer, ui: PaneUI, parent: string, node: V
             embedKind = nil,
             embedSource = nil,
             layerTier = nil,
+            anchorSig = nil,
             splitKey = nil,
             motionSet = false,
             bound = {},
@@ -301,6 +305,29 @@ local function reconcileNode(self: Renderer, ui: PaneUI, parent: string, node: V
     elseif m.layerTier ~= nil then
         pcall(ui.layer, k, "hidden")
         m.layerTier = nil
+    end
+
+    if node.anchor then
+        local a = node.anchor
+        local pt = if type(a.point) == "table" then (tostring(a.point[1] or 0) .. "," .. tostring(a.point[2] or 0)) else ""
+        local rc = if type(a.rect) == "table" then (tostring(a.rect[1] or 0) .. "," .. tostring(a.rect[2] or 0) .. "," .. tostring(a.rect[3] or 0) .. "," .. tostring(a.rect[4] or 0)) else ""
+        local off = if type(a.offset) == "table" then (tostring(a.offset[1] or 0) .. "," .. tostring(a.offset[2] or 0)) else ""
+        local sig = tostring(a.target) .. "|" .. tostring(a.side or "") .. "|" .. tostring(a.gap or "") .. "|" .. tostring(a.margin or "") .. "|" .. tostring(a.sizing or "") .. "|" .. pt .. "|" .. rc .. "|" .. off .. "|" .. tostring(a.dismiss ~= false)
+        if m.anchorSig ~= sig then
+            pcall(ui.anchor, k, a.target, {
+                side = a.side,
+                gap = a.gap,
+                margin = a.margin,
+                sizing = a.sizing,
+                point = a.point,
+                rect = a.rect,
+                offset = a.offset,
+                dismiss = a.dismiss,
+            })
+            m.anchorSig = sig
+        end
+    else
+        m.anchorSig = nil
     end
 
     if node.canvas then

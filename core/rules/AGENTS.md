@@ -1,4 +1,4 @@
-# Global Prism Multi-AI Orchestrator & Per-Project Vault Mandate (v1.0.1 for Tern + OMP)
+# Global Prism Multi-AI Orchestrator & Per-Project Vault Mandate (v1.0.2 for Tern + OMP)
 
 This rule is active in every conversation and workspace inside **Tern** (**OMP**).
 

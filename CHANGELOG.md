@@ -2,6 +2,15 @@
 
 All notable changes to **Prism** are documented here.
 
+## 1.0.2
+
+### Added
+- Native Tern-styled **right-click context menu** anywhere inside Prism with full pane controls matching Tern's own pane menu: inline **Split** (right / down), **Picture in picture** (plus **Return to split**, **Dock**, **Corner**, and **Expand** when floating), **Zoom / Restore**, **Move ›** (**To tab**, **To session**, **To window**), **Park**, **Copy pane ID**, **Restart engine**, and **Close**, complete with live user keybind hints.
+- Context-aware top actions depending on what you right-click: **Vault documents** (Open, Edit Markdown, Copy path, Delete), **Swarm runs** (Inspect, Stop/Re-run, Copy run ID), **3D Swarm canvas** (Reset camera, Top-down view, Pause/Resume Auto-Orbit), **Vault Link Graph** (Fit to view, Toggle drift, Toggle unresolved links), **Routing rows** (Edit route), **MCP servers** (Test, Enable/Disable), and **Persistent Notes** (Edit, Enable/Disable, Delete).
+
+### Fixed
+- Prevented segmented controls, buttons, and pills (such as `Read` / `Edit .md`) from wrapping awkwardly inside narrow split panes.
+
 ## 1.0.1
 
 ### Improved

@@ -1,9 +1,9 @@
 ---
 name: prism
-description: Prism — Native Tern Multi-AI Orchestrator via OMP's unified providers & models, Tern's native Disassembler (IDA Pro / Ghidra / Binary Ninja / Static), automatic MCP routing, 3D Swarm Studio, Tern Keybinds, and Per-Project Vault memory (v1.0.1).
+description: Prism — Native Tern Multi-AI Orchestrator via OMP's unified providers & models, Tern's native Disassembler (IDA Pro / Ghidra / Binary Ninja / Static), automatic MCP routing, 3D Swarm Studio, Tern Keybinds, and Per-Project Vault memory (v1.0.2).
 ---
 
-# Prism for Tern (v1.0.1)
+# Prism for Tern (v1.0.2)
 
 Use this skill whenever delegating work across OMP providers/models, running parallel swarms, reversing binaries with Tern Disassembler + OMP `dsm`, managing routing/MCPs/notes, or persisting project knowledge in the built-in Vault.
 

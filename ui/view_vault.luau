@@ -289,6 +289,7 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
                             end
                         end,
                         pointerdown = function(u, ev)
+                            if ev.button == "secondary" then return end
                             local px, py = ev.x or 0, ev.y or 0
                             local hitIdx = vgraph.parseHitNode(ev.value)
                             if hitIdx == 0 then
@@ -447,6 +448,10 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
             for i, m in hits do
                 local mp = tostring(m.path or "")
                 local snip = if type(m.snippets) == "table" and m.snippets[1] then tostring(m.snippets[1].text or mp) else mp
+                if type(st.ctxTargets) == "table" then
+                    st.ctxTargets["vt-ft-" .. tostring(i)] = { kind = "vault-doc", path = mp, title = tostring(m.title or mp) }
+                end
+
                 table.insert(treeKids, h("button", "vt-ft-" .. tostring(i), {
                     class = if mp == curPath then "vault-item is-active" else "vault-item",
                     on = { click = function(u)
@@ -528,6 +533,10 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
                         local p = tostring(n.path or "")
                         local t = tostring(n.title or p)
                         local nk = safeG .. "-" .. tostring(ni)
+                        if type(st.ctxTargets) == "table" then
+                            st.ctxTargets["vt-n-" .. nk] = { kind = "vault-doc", path = p, title = t }
+                        end
+
                         table.insert(treeKids, h("button", "vt-n-" .. nk, {
                             class = if p == curPath then "vault-item is-active" else "vault-item",
                             on = {

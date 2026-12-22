@@ -37,7 +37,7 @@ Every feature is cleanly split between **per-project isolation** and **global wo
 - **Tern Disassembler Hub** — Built-in file and folder browser (`.exe`, `.dll`, `.i64`, `.idb`, `.bndb`, `.so`, `.elf`, `.wasm`), recent files, folder scanner, and synced engine controls for **IDA Pro**, **Ghidra**, **Binary Ninja**, and **Static** mode.
 - **Persistent Markdown Notes** — Full-height split `.md` workspace (read preview + monospace editor, up to 64 KB per note) automatically included in every session for your coding style, conventions, and rules.
 - **Live Account Quotas & Usage** — Tracks run history and syncs live quota bars, reset timers, plan tiers, and saved resets straight from OMP.
-- **Deep Tern Integration** — 14 customizable shortcuts synced with **Settings › Keyboard**, a toggleable sidebar panel, and a live status-bar indicator for active agents.
+- **Deep Tern Integration** — 14 customizable shortcuts synced with **Settings › Keyboard**, a toggleable sidebar panel, and an optional bottom-bar widget you can place via Tern's **Edit widgets…**.
 
 ---
 
@@ -96,6 +96,13 @@ Every feature is cleanly split between **per-project isolation** and **global wo
 That's it — the first time Prism loads, it automatically sets up its MCP server, skill, and rules for **OMP** (`~/.omp/agent/`).
 
 *(Optional CLI equivalent: `tern plugin install https://github.com/IceCubesYo/prism`)*
+
+### Optional: Add the Prism Widget to Tern's Bottom Bar
+
+Prism does not force a button onto your status bar automatically. To add the **Prism** widget with live agent counts and quick-jump buttons:
+
+1. Open Tern's command palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and run **Edit widgets…** (or right-click the bottom bar → **Edit widgets…**).
+2. Drag **Prism** onto your widget bar.
 
 ---
 

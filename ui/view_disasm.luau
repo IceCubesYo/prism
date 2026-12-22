@@ -340,11 +340,11 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
     local resolvedBe = tostring(d.resolvedBackend or activeBe)
     local maxOpen = tonumber(d.maxOpen) or 4
     local idleSec = if d.idleCloseSec ~= nil then (tonumber(d.idleCloseSec) or 900) else 900
-    local openExec = td.open_executables ~= false
-    local shareStore = td.share_agent_store ~= false
-    local splitPseudo = td.split_pseudocode ~= false
-    local showBytes = td.show_bytes == true
-    local demangle = td.demangle_names ~= false
+    local openExec = st.getOpt("da:open_executables", td.open_executables ~= false)
+    local shareStore = st.getOpt("da:share_agent_store", td.share_agent_store ~= false)
+    local splitPseudo = st.getOpt("da:split_pseudocode", td.split_pseudocode ~= false)
+    local showBytes = st.getOpt("da:show_bytes", td.show_bytes == true)
+    local demangle = st.getOpt("da:demangle_names", td.demangle_names ~= false)
 
     local revCat = snap and snap.categories and snap.categories.reversing or nil
     local revRes = revCat and revCat.resolved or {}
@@ -694,7 +694,9 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
             h("div", "da-rd-oe", { class = "kv-desc", text = "Open ELF, Mach-O, PE, WebAssembly binaries and .i64/.idb/.bndb databases natively in Tern." }),
         }),
         U.switchEl("da-sw-oe", openExec, function(u)
-            u.send("set_tern_disasm", "open_executables", if openExec then "false" else "true")
+            local nextOn = not openExec
+            actions.setOpt(u, "da:open_executables", nextOn)
+            u.send("set_tern_disasm", "open_executables", if nextOn then "true" else "false")
         end),
     }))
 
@@ -704,7 +706,9 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
             h("div", "da-rd-sh", { class = "kv-desc", text = "Reuse .i64, Ghidra projects, and .bndb databases alongside OMP reversing agents." }),
         }),
         U.switchEl("da-sw-sh", shareStore, function(u)
-            u.send("set_tern_disasm", "share_agent_store", if shareStore then "false" else "true")
+            local nextOn = not shareStore
+            actions.setOpt(u, "da:share_agent_store", nextOn)
+            u.send("set_tern_disasm", "share_agent_store", if nextOn then "true" else "false")
         end),
     }))
 
@@ -714,7 +718,9 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
             h("div", "da-rd-sp", { class = "kv-desc", text = "Show decompiled pseudocode beside disassembly in Tern Disassembler." }),
         }),
         U.switchEl("da-sw-sp", splitPseudo, function(u)
-            u.send("set_tern_disasm", "split_pseudocode", if splitPseudo then "false" else "true")
+            local nextOn = not splitPseudo
+            actions.setOpt(u, "da:split_pseudocode", nextOn)
+            u.send("set_tern_disasm", "split_pseudocode", if nextOn then "true" else "false")
         end),
     }))
 
@@ -724,7 +730,9 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
             h("div", "da-rd-dm", { class = "kv-desc", text = "Display demangled symbol names in disassembly and xrefs." }),
         }),
         U.switchEl("da-sw-dm", demangle, function(u)
-            u.send("set_tern_disasm", "demangle_names", if demangle then "false" else "true")
+            local nextOn = not demangle
+            actions.setOpt(u, "da:demangle_names", nextOn)
+            u.send("set_tern_disasm", "demangle_names", if nextOn then "true" else "false")
         end),
     }))
 
@@ -734,7 +742,9 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
             h("div", "da-rd-sb", { class = "kv-desc", text = "Display raw opcode hex bytes beside each instruction." }),
         }),
         U.switchEl("da-sw-sb", showBytes, function(u)
-            u.send("set_tern_disasm", "show_bytes", if showBytes then "false" else "true")
+            local nextOn = not showBytes
+            actions.setOpt(u, "da:show_bytes", nextOn)
+            u.send("set_tern_disasm", "show_bytes", if nextOn then "true" else "false")
         end),
     }))
 

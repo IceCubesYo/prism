@@ -247,7 +247,7 @@ local function buildRows(st: any, snap: any, model: any, actions: any): { any }
         elseif tgt.kind == "global-note" and type(tgt.note) == "table" then
             local n = tgt.note
             local nid = tostring(n.id or "")
-            local isOn = n.enabled ~= false
+            local isOn = st.getOpt("note:" .. nid, n.enabled ~= false)
             addItem("n-edit", "pen", "Edit note", "", function(u)
                 st.selectedGlobalNoteId = nid
                 st.setDraft("note:id", nid)
@@ -260,7 +260,9 @@ local function buildRows(st: any, snap: any, model: any, actions: any): { any }
                 st.noteEditStamp += 1
             end)
             addItem("n-tog", if isOn then "slash-circle" else "check", if isOn then "Disable note" else "Enable note", "", function(u)
-                actions.callTool(u, "ai_hub_set_note_enabled", { id = nid, enabled = not isOn })
+                local nextOn = not isOn
+                actions.setOpt(u, "note:" .. nid, nextOn)
+                actions.callTool(u, "ai_hub_set_note_enabled", { id = nid, enabled = nextOn })
             end)
             addItem("n-del", "trash", "Delete note", "", function(u)
                 actions.callTool(u, "ai_hub_delete_note", { id = nid })
@@ -308,12 +310,14 @@ local function buildRows(st: any, snap: any, model: any, actions: any): { any }
         elseif tgt.kind == "mcp" and type(tgt.id) == "string" and type(tgt.mcp) == "table" then
             local mid = tgt.id
             local m = tgt.mcp
-            local isOn = m.enabled ~= false
+            local isOn = st.getOpt("mcp:" .. mid, m.enabled ~= false)
             addItem("m-test", "play", "Test " .. tostring(m.name or mid), "", function(u)
                 actions.callTool(u, "ai_hub_test_mcp", { id = mid })
             end)
             addItem("m-tog", "plug", if isOn then "Disable MCP" else "Enable MCP", "", function(u)
-                actions.callTool(u, "ai_hub_set_mcp_enabled", { id = mid, enabled = not isOn })
+                local nextOn = not isOn
+                actions.setOpt(u, "mcp:" .. mid, nextOn)
+                actions.callTool(u, "ai_hub_set_mcp_enabled", { id = mid, enabled = nextOn })
             end)
             addSep()
         elseif tgt.kind == "tern-agent" and type(tgt.pane) == "string" and tgt.pane ~= "" then

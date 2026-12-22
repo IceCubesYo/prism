@@ -114,6 +114,8 @@ local st: any = {
     modalStamp = 1,
     ctxMenu = nil,
     ctxTargets = {},
+    opt = {},
+    optSeq = 0,
     viewEntering = false,
     cam = nil,
     vgraph = nil,
@@ -147,6 +149,15 @@ function st.clearDraftPrefix(prefix: string)
             drafts[k] = nil
         end
     end
+end
+
+function st.getOpt(k: string, fallback: boolean): boolean
+    local entry = st.opt[k]
+    if entry ~= nil then
+        return entry.val == true
+    end
+
+    return fallback
 end
 
 local renderFull: (PaneUI) -> ()
@@ -339,6 +350,20 @@ function actions.callTool(ui: PaneUI, toolName: string, args: { [string]: any })
     ui.send("tool", toolName, U.jsonEncode(args or {}))
 end
 
+function actions.setOpt(ui: PaneUI, k: string, val: boolean)
+    st.optSeq += 1
+    local seq = st.optSeq
+    st.opt[k] = { val = val, seq = seq }
+    renderFull(ui)
+    ui.after(2500, function(u2)
+        local cur = st.opt[k]
+        if cur and cur.seq == seq then
+            st.opt[k] = nil
+            renderFull(u2)
+        end
+    end)
+end
+
 function actions.resetSwarmCam(ui: PaneUI)
     st.selectedTernPane = nil
     getSwarm3d().resetCam(ensureCam())
@@ -415,7 +440,12 @@ local function tabCounts(snap: any): { [string]: string }
 
     local notesOn = 0
     if type(snap and snap.notes) == "table" then
-        for _, n in snap.notes do if n.enabled ~= false then notesOn += 1 end end
+        for _, n in snap.notes do
+            local nid = tostring(n.id or "")
+            if st.getOpt("note:" .. nid, n.enabled ~= false) then
+                notesOn += 1
+            end
+        end
     end
 
     local disasmBadge = ""
@@ -692,7 +722,7 @@ renderFull = function(ui: PaneUI)
                 }),
                 h("nav", "hub-nav", { class = "hub-nav" }, navKids),
                 h("div", "hub-rf", { class = "hub-rail-foot" }, {
-                    h("span", "hub-vr", { class = "mono", text = "v1.0.3" }),
+                    h("span", "hub-vr", { class = "mono", text = "v1.0.4" }),
                 }),
             }),
             h("div", "hub-main", { class = "hub-main" }, {

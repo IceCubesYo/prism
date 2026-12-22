@@ -425,8 +425,10 @@ function M.renderSettings(st: any, snap: any, model: any, actions: any): { dom.V
             h("div", "set-smcpt", { class = "kv-title", text = "Strict per-category MCP scoping" }),
             h("div", "set-smcpd", { class = "kv-desc", text = "Workers only load ai-vault + category-matched MCPs (saves tokens)." }),
         }),
-        U.switchEl("set-smcpsw", s.strictMcpScoping ~= false, function(u)
-            actions.callTool(u, "ai_hub_update_settings", { strictMcpScoping = not (s.strictMcpScoping ~= false) })
+        U.switchEl("set-smcpsw", st.getOpt("set:strictMcpScoping", s.strictMcpScoping ~= false), function(u)
+            local nextOn = not st.getOpt("set:strictMcpScoping", s.strictMcpScoping ~= false)
+            actions.setOpt(u, "set:strictMcpScoping", nextOn)
+            actions.callTool(u, "ai_hub_update_settings", { strictMcpScoping = nextOn })
         end),
     }))
 
@@ -435,8 +437,10 @@ function M.renderSettings(st: any, snap: any, model: any, actions: any): { dom.V
             h("div", "set-afbt", { class = "kv-title", text = "Automatic failover" }),
             h("div", "set-afbd", { class = "kv-desc", text = "Retry on fallback AI when configured (when fallback is None, denials report cleanly)." }),
         }),
-        U.switchEl("set-afbsw", s.autoFallback == true, function(u)
-            actions.callTool(u, "ai_hub_update_settings", { autoFallback = not (s.autoFallback == true) })
+        U.switchEl("set-afbsw", st.getOpt("set:autoFallback", s.autoFallback == true), function(u)
+            local nextOn = not st.getOpt("set:autoFallback", s.autoFallback == true)
+            actions.setOpt(u, "set:autoFallback", nextOn)
+            actions.callTool(u, "ai_hub_update_settings", { autoFallback = nextOn })
         end),
     }))
 
@@ -445,8 +449,10 @@ function M.renderSettings(st: any, snap: any, model: any, actions: any): { dom.V
             h("div", "set-logut", { class = "kv-title", text = "Log usage analytics" }),
             h("div", "set-logud", { class = "kv-desc", text = "Record local worker stats in ~/.ai-orchestrator/usage.jsonl." }),
         }),
-        U.switchEl("set-logusw", s.logUsage ~= false, function(u)
-            actions.callTool(u, "ai_hub_update_settings", { logUsage = not (s.logUsage ~= false) })
+        U.switchEl("set-logusw", st.getOpt("set:logUsage", s.logUsage ~= false), function(u)
+            local nextOn = not st.getOpt("set:logUsage", s.logUsage ~= false)
+            actions.setOpt(u, "set:logUsage", nextOn)
+            actions.callTool(u, "ai_hub_update_settings", { logUsage = nextOn })
         end),
     }))
 
@@ -546,7 +552,7 @@ function M.renderShare(st: any, snap: any, model: any, actions: any): { dom.VNod
         h("div", "sh-ab", { class = "kv-row" }, {
             h("div", "sh-abi", { class = "kv-info" }, {
                 h("div", "sh-abt", { class = "kv-title", text = "Prism for Tern" }),
-                h("div", "sh-abd", { class = "kv-desc", text = "Version 1.0.3 · Made by icecubes" }),
+                h("div", "sh-abd", { class = "kv-desc", text = "Version 1.0.4 · Made by icecubes" }),
             }),
         }),
     }

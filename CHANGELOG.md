@@ -2,6 +2,12 @@
 
 All notable changes to **Prism** are documented here.
 
+## 1.0.4
+
+### Improved
+- **Cleaner Notes header**: Removed the redundant enable/disable toggle next to `Read` / `Edit .md` so each note has a single toggle switch in the left list.
+- **Instant toggles across Prism**: Switching any toggle in **Notes**, **MCPs**, **Disassembler**, or **Settings** (including right-click Enable/Disable actions) now updates optimistically in 0 ms with a snappier switch transition and immediate sidebar badge count updates, while syncing to OMP in the background.
+
 ## 1.0.3
 
 ### Improved

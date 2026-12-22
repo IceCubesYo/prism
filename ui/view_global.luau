@@ -664,8 +664,10 @@ function M.renderMcps(st: any, snap: any, actions: any): { dom.VNode }
             h("div", "mcp-c2-" .. mid, { class = "mono " .. statusCls, text = statusTxt }),
             h("div", "mcp-c3-" .. mid, { class = "cell-sub mono truncate", text = U.join(m.categories, ", ") }),
             h("div", "mcp-c4-" .. mid, { class = "cell-acts" }, {
-                U.switchEl("mcp-sw-" .. mid, m.enabled ~= false, function(u)
-                    actions.callTool(u, "ai_hub_set_mcp_enabled", { id = mid, enabled = not (m.enabled ~= false) })
+                U.switchEl("mcp-sw-" .. mid, st.getOpt("mcp:" .. mid, m.enabled ~= false), function(u)
+                    local nextOn = not st.getOpt("mcp:" .. mid, m.enabled ~= false)
+                    actions.setOpt(u, "mcp:" .. mid, nextOn)
+                    actions.callTool(u, "ai_hub_set_mcp_enabled", { id = mid, enabled = nextOn })
                 end),
                 h("button", "mcp-ed-" .. mid, {
                     class = "btn btn-ghost btn-sm",
@@ -876,7 +878,7 @@ function M.renderNotes(st: any, snap: any, model: any, actions: any): { dom.VNod
         local hay = string.lower(title .. " " .. tostring(n.scope or "global") .. " " .. string.sub(bodyTxt, 1, 240))
         if q == "" or string.find(hay, q, 1, true) ~= nil then
             local isSel = (not st.noteIsNew) and (nid == activeId)
-            local isOn = n.enabled ~= false
+            local isOn = st.getOpt("note:" .. nid, n.enabled ~= false)
             local metaTxt = tostring(n.scope or "global") .. " · " .. tostring(countLines(bodyTxt)) .. "L · " .. U.fmtBytes(#bodyTxt)
             if type(st.ctxTargets) == "table" then
                 st.ctxTargets["nt-row-" .. nid] = { kind = "global-note", note = n }
@@ -897,7 +899,9 @@ function M.renderNotes(st: any, snap: any, model: any, actions: any): { dom.VNod
                     h("div", "nt-m-" .. nid, { class = "cell-sub mono truncate", text = metaTxt }),
                 }),
                 U.switchEl("nt-sw-" .. nid, isOn, function(u)
-                    actions.callTool(u, "ai_hub_set_note_enabled", { id = nid, enabled = not isOn })
+                    local nextOn = not st.getOpt("note:" .. nid, n.enabled ~= false)
+                    actions.setOpt(u, "note:" .. nid, nextOn)
+                    actions.callTool(u, "ai_hub_set_note_enabled", { id = nid, enabled = nextOn })
                 end),
             }))
         end
@@ -1054,7 +1058,7 @@ function M.renderNotes(st: any, snap: any, model: any, actions: any): { dom.VNod
         local nid = tostring(activeNote.id)
         local title = tostring(activeNote.title or nid)
         local bodyTxt = tostring(activeNote.content or "")
-        local isOn = activeNote.enabled ~= false
+        local isOn = st.getOpt("note:" .. nid, activeNote.enabled ~= false)
         local scopeTxt = tostring(activeNote.scope or "global")
         local metaTxt = scopeTxt .. " · " .. tostring(countLines(bodyTxt)) .. " lines · " .. U.fmtBytes(#bodyTxt)
 
@@ -1084,9 +1088,6 @@ function M.renderNotes(st: any, snap: any, model: any, actions: any): { dom.VNod
                         },
                     }),
                 }),
-                U.switchEl("ntr-sw", isOn, function(u)
-                    actions.callTool(u, "ai_hub_set_note_enabled", { id = nid, enabled = not isOn })
-                end),
                 h("button", "ntr-del", {
                     class = "btn btn-danger btn-sm",
                     text = "Delete",

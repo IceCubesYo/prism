@@ -2350,6 +2350,7 @@
     display: grid;
     place-items: center;
     color: var(--t3);
+    pointer-events: none;
 }
 
 .ctx-mi:hover .ctx-ico,
@@ -2366,6 +2367,7 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    pointer-events: none;
 }
 
 .ctx-keys {
@@ -2374,6 +2376,7 @@
     font-size: var(--fs-meta, 11.5px);
     color: var(--t3);
     letter-spacing: 0.01em;
+    pointer-events: none;
 }
 
 .ctx-chev {
@@ -2385,6 +2388,7 @@
     display: grid;
     place-items: center;
     color: var(--t3);
+    pointer-events: none;
 }
 
 .ctx-mi:hover .ctx-chev,

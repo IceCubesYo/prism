@@ -2,6 +2,13 @@
 
 All notable changes to **Prism** are documented here.
 
+## 1.0.5
+
+### Fixed
+- **Fixed right-click pane actions in multi-process Tern (daemon + window)**: Removed the cross-process `tern.now()` staleness check that dropped host-to-window commands (`Split`, `Picture in picture`, `Zoom`, `Move`, `Park`, `Toggle sidebar`, `Close`, and `Focus in Tern`) whenever the daemon and window clocks differed, upgraded request delivery to a lossless sequence queue with direct `cx.hosts:send` fallback draining, and wrapped `pollWindow` safely so the window dispatcher can never stall or trip budget pauses.
+- **Direct pane-targeted layout actions**: Wired `Split right`, `Split down`, `Park`, `Close`, `Picture in picture`, `Dock`, and `Corner` directly through Tern's `cx.layout` APIs targeting the exact Prism pane ID, and automatically unpark a parked Prism pane when re-opening Prism.
+- **Fixed `Move` submenu & menu clicks**: Clicking `Move` after hovering keeps its submenu open instead of closing it, clicking submenu items (`To tab`, `To session`, `To window`) no longer gets swallowed by parent light-dismiss, child icons/labels use `pointer-events: none` so clicks hit buttons cleanly, and `Refresh` / `Toggle sidebar` provide clear toast feedback.
+
 ## 1.0.4
 
 ### Improved

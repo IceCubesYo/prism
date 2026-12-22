@@ -653,8 +653,8 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
                         end
                     end,
                     click = function(u)
-                        if st.ctxMenu then
-                            st.ctxMenu.subOpen = not st.ctxMenu.subOpen
+                        if st.ctxMenu and not st.ctxMenu.subOpen then
+                            st.ctxMenu.subOpen = true
                             actions.redraw(u)
                         end
                     end,
@@ -699,6 +699,8 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
         end
     end
 
+    local hasSub = type(subItems) == "table" and #subItems > 0
+
     local out: { dom.VNode } = {
         h("div", "ctx-pop", {
             class = "ctx-pop",
@@ -711,7 +713,7 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
                 margin = 8,
                 sizing = "menu",
                 point = { math.floor(tonumber(cm.x) or 0), math.floor(tonumber(cm.y) or 0) },
-                dismiss = true,
+                dismiss = not hasSub,
             },
             shortcuts = {
                 { chord = "escape", action = "ctx_close", fn = closeMenu },
@@ -723,7 +725,7 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
         }, menuKids),
     }
 
-    if type(subItems) == "table" and #subItems > 0 then
+    if hasSub and subItems then
         local subKids: { dom.VNode } = {}
         for _, si in subItems do
             local sk: { dom.VNode } = {
@@ -752,7 +754,7 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
             anchor = {
                 target = "ctx-mi-move",
                 side = "right",
-                gap = 4,
+                gap = 2,
                 margin = 8,
                 sizing = "menu",
                 dismiss = true,

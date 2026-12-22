@@ -32,13 +32,26 @@ local widgetTab = "project"
 local lastDisasmBackend = "auto"
 local lastMetaSyncAt = 0
 local lastWinReqSeq = (function(): number
-    local ok, req = pcall(tern.kv.get, "win_req")
-    if ok and type(req) == "table" and tonumber(req.seq) then
-        return tonumber(req.seq) :: number
+    local mx = 0
+    local okQ, q = pcall(tern.kv.get, "win_req_q")
+    if okQ and type(q) == "table" then
+        for _, item in q do
+            if type(item) == "table" and tonumber(item.seq) then
+                local s = tonumber(item.seq) :: number
+                if s > mx then mx = s end
+            end
+        end
     end
 
-    return 0
+    local ok, req = pcall(tern.kv.get, "win_req")
+    if ok and type(req) == "table" and tonumber(req.seq) then
+        local s = tonumber(req.seq) :: number
+        if s > mx then mx = s end
+    end
+
+    return mx
 end)()
+local lastHostDrainAt = 0
 local lastSummary: any = { activeRuns = 0, totalRuns = 0, noteCount = 0, projectName = "", routesCount = 22, mcpsCount = 0, notesCount = 0, recentNotes = {}, enabledProviders = {} }
 local lastAgents: { any } = {}
 local lastCwd = ""
@@ -472,14 +485,30 @@ local function syncMetaToHost(cx: WindowCx)
     cx.hosts:send(nil, { action = "sync_window_meta", keybinds = kbs, ternAgents = lastAgents, ternDisasm = td, paneMeta = pMeta, paneMetaByPane = pMetaByPane })
 end
 
-local function findOpenHubPane(cx: WindowCx): number?
-    for _, p in cx.session:panes() do
-        if string.find(p.title or "", "^Prism") then
-            return p.pane
+local function findOpenHubPane(cx: WindowCx): (number?, boolean)
+    local okP, panes = pcall(function() return cx.session:panes() end)
+    if not okP or type(panes) ~= "table" then
+        return nil, false
+    end
+
+    local parkedId: number? = nil
+    for _, p in panes do
+        if type(p) == "table" and p.pane and (p.block == BLOCK_KIND or string.find(p.title or "", "^Prism")) then
+            if p.parked == true then
+                if parkedId == nil then
+                    parkedId = p.pane
+                end
+            else
+                return p.pane, false
+            end
         end
     end
 
-    return nil
+    if parkedId ~= nil then
+        return parkedId, true
+    end
+
+    return nil, false
 end
 
 local function openNativeHub(cx: WindowCx, tab: string, how: How?, notePath: string?)
@@ -487,9 +516,15 @@ local function openNativeHub(cx: WindowCx, tab: string, how: How?, notePath: str
     local proj = resolveProjectRoot(rawCwd)
     syncMetaToHost(cx)
 
-    local existing = findOpenHubPane(cx)
+    local existing, isParked = findOpenHubPane(cx)
     if existing and (how == nil or how == "beside") then
-        cx.layout:focus(existing)
+        if isParked then
+            pcall(function() cx.layout:unpark(existing) end)
+            syncMetaToHost(cx)
+        else
+            cx.layout:focus(existing)
+        end
+
         cx.hosts:send(nil, { action = "navigate", pane = existing, tab = tab, project = proj, notePath = notePath or "" })
         return
     end
@@ -574,6 +609,7 @@ local function toggleSidebar(cx: WindowCx)
     if sidebarOpen then
         sidebarOpen = false
         pcall(tern.ui.unmount, "prism-sidebar")
+        cx:toast("info", "Prism sidebar hidden")
         return
     end
 
@@ -648,23 +684,15 @@ tern.command({
     end,
 })
 
-local function processWinRequests(cx: WindowCx)
-    local ok, req = pcall(tern.kv.get, "win_req")
-    if not ok or type(req) ~= "table" or tonumber(req.seq) == nil or req.seq <= lastWinReqSeq then
-        return
-    end
-
-    lastWinReqSeq = req.seq
-    if tonumber(req.at) and (tern.now() - tonumber(req.at) :: number) > 10000 then
-        return
-    end
-
+local function executeWinRequest(cx: WindowCx, req: any)
     local act = tostring(req.action or "")
     local payload = tostring(req.payload or "")
 
     if act == "focus_pane" then
         local pid = tonumber(payload)
-        if pid then cx.layout:focus(pid) end
+        if pid then
+            pcall(function() cx.layout:focus(pid) end)
+        end
     elseif act == "pane_cmd" then
         local paneStr, cmd = string.match(payload, "^([^|]+)|(.*)$")
         if not cmd then
@@ -682,6 +710,26 @@ local function processWinRequests(cx: WindowCx)
             runQuickAgent(cx)
         elseif cmd == "quick_vault" then
             runQuickVaultSearch(cx)
+        elseif cmd == "split_right" then
+            local okS = if pid then pcall(function() cx.layout:split(pid, "right") end) else false
+            if not okS then
+                pcall(function() cx:command("split_right") end)
+            end
+        elseif cmd == "split_down" then
+            local okS = if pid then pcall(function() cx.layout:split(pid, "down") end) else false
+            if not okS then
+                pcall(function() cx:command("split_down") end)
+            end
+        elseif cmd == "park_pane" then
+            local okP = if pid then pcall(function() cx.layout:park(pid) end) else false
+            if not okP then
+                pcall(function() cx:command("park_pane") end)
+            end
+        elseif cmd == "close_pane" then
+            local okC = if pid then pcall(function() cx.layout:close(pid) end) else false
+            if not okC then
+                pcall(function() cx:command("close_pane") end)
+            end
         elseif cmd == "pip" and pid then
             local okP, pinfo = pcall(function() return cx.session:pane(pid) end)
             if okP and type(pinfo) == "table" and pinfo.floating == true then
@@ -694,6 +742,23 @@ local function processWinRequests(cx: WindowCx)
                 if not okF then
                     pcall(function() cx.layout:float(pid) end)
                 end
+            end
+        elseif string.sub(cmd, 1, 9) == "pip_dock:" and pid then
+            local dir = string.sub(cmd, 10)
+            local okD = pcall(function() cx.layout:dock(pid, nil, dir :: any) end)
+            if not okD then
+                pcall(function() cx:command(cmd) end)
+            end
+        elseif string.sub(cmd, 1, 11) == "pip_corner:" and pid then
+            local corner = string.sub(cmd, 12)
+            local okC = pcall(function() cx.layout:float(pid, nil, corner :: any) end)
+            if not okC then
+                pcall(function() cx:command(cmd) end)
+            end
+        elseif cmd == "move_pane_to_tab" then
+            local okM = pcall(function() cx:command("move_pane_to_tab") end)
+            if not okM and pid then
+                pcall(function() cx.layout:move_to_new_tab(pid) end)
             end
         elseif cmd and cmd ~= "" then
             local okCmd, errCmd = pcall(function() cx:command(cmd) end)
@@ -731,7 +796,6 @@ local function processWinRequests(cx: WindowCx)
             if okSet then
                 cx:toast("success", "Disassembler", field .. " → " .. tostring(rawVal))
             else
-
                 local alt = if disasmPrefix == "disassembler" then "disasm" else "disassembler"
                 local ok2 = pcall(function() cx.settings:set(alt .. "." .. field, val) end)
                 if ok2 then
@@ -825,6 +889,47 @@ local function processWinRequests(cx: WindowCx)
     end
 end
 
+local function applyWinReqList(cx: WindowCx, items: any)
+    if type(items) ~= "table" then
+        return
+    end
+
+    local todo: { any } = {}
+    for _, item in items do
+        if type(item) == "table" and tonumber(item.seq) then
+            local s = tonumber(item.seq) :: number
+            if s > lastWinReqSeq then
+                table.insert(todo, item)
+            end
+        end
+    end
+
+    table.sort(todo, function(a, b)
+        return (tonumber(a.seq) or 0) < (tonumber(b.seq) or 0)
+    end)
+
+    for _, item in todo do
+        local s = tonumber(item.seq) :: number
+        if s > lastWinReqSeq then
+            lastWinReqSeq = s
+            pcall(executeWinRequest, cx, item)
+        end
+    end
+end
+
+local function processWinRequests(cx: WindowCx)
+    local okQ, q = pcall(tern.kv.get, "win_req_q")
+    if okQ and type(q) == "table" and #q > 0 then
+        applyWinReqList(cx, q)
+        return
+    end
+
+    local ok, req = pcall(tern.kv.get, "win_req")
+    if ok and type(req) == "table" and tonumber(req.seq) then
+        applyWinReqList(cx, { req })
+    end
+end
+
 tern.files.button({
     id = "open_prism",
     title = "Open Prism",
@@ -840,28 +945,46 @@ tern.files.button({
 })
 
 local function pollWindow(cx: WindowCx?)
+    local delay = 3500
     if cx then
-        processWinRequests(cx)
-        local rawCwd = focusedCwd(cx)
-        local proj = resolveProjectRoot(rawCwd)
-        local hasHub = findOpenHubPane(cx) ~= nil
+        local okH, hubPane = pcall(findOpenHubPane, cx)
+        local hasHub = okH and hubPane ~= nil
+        delay = if hasHub then 50 else 1500
+        pcall(processWinRequests, cx)
+
         local now = tern.now()
+        if hasHub and (now - lastHostDrainAt) >= 220 then
+            lastHostDrainAt = now
+            pcall(function()
+                cx.hosts:send(nil, { action = "drain_win_reqs", after = lastWinReqSeq }, { timeout_ms = 1200 }):next(function(res, _err, cx2)
+                    if cx2 and type(res) == "table" and type(res.reqs) == "table" and #res.reqs > 0 then
+                        applyWinReqList(cx2, res.reqs)
+                    end
+                end)
+            end)
+        end
+
         local due = (now - lastMetaSyncAt) >= 2500
-        if proj ~= lastCwd or ((hasHub or sidebarOpen) and due) then
-            lastCwd = proj
+        if due then
             lastMetaSyncAt = now
-            syncMetaToHost(cx)
-            cx.hosts:send(nil, { action = "summary", project = proj }):next(function(data)
-                if type(data) == "table" then
-                    lastSummary = data
-                    updateSidebarModel()
-                    tern.chrome.refresh()
+            pcall(function()
+                local rawCwd = focusedCwd(cx)
+                local proj = resolveProjectRoot(rawCwd)
+                if proj ~= lastCwd or hasHub or sidebarOpen then
+                    lastCwd = proj
+                    syncMetaToHost(cx)
+                    cx.hosts:send(nil, { action = "summary", project = proj }):next(function(data)
+                        if type(data) == "table" then
+                            lastSummary = data
+                            updateSidebarModel()
+                            tern.chrome.refresh()
+                        end
+                    end)
                 end
             end)
         end
     end
 
-    local delay = if findOpenHubPane and cx and findOpenHubPane(cx) ~= nil then 50 else 3500
     tern.timer(delay, pollWindow)
 end
 
@@ -997,7 +1120,7 @@ tern.chrome.widget("hub", {
             table.insert(card, {
                 id = "settings",
                 label = "Prism",
-                text = "v1.0.4",
+                text = "v1.0.5",
                 tone = "muted",
                 actions = {
                     { id = "settings", label = "Settings" },
@@ -1105,7 +1228,7 @@ end)
 
 tern.carly.context(function(_cx)
     return string.format(
-        "Prism v1.0.4 active (OMP-linked providers + Tern Disassembler): project=%s (%d vault docs, %d active agents, %d global routes). Use plugins['prism'].open(tab) to open native Prism.",
+        "Prism v1.0.5 active (OMP-linked providers + Tern Disassembler): project=%s (%d vault docs, %d active agents, %d global routes). Use plugins['prism'].open(tab) to open native Prism.",
         tostring(lastSummary.projectName or "general"),
         tonumber(lastSummary.noteCount) or 0,
         tonumber(lastSummary.activeRuns) or 0,

@@ -210,7 +210,24 @@ startRpc = function()
     end
 end
 
+local hostWinReqs: { { seq: number, action: string, payload: string } } = {}
+
 local function emitWindowReq(action: string, payload: string)
+    local okQ, prevQ = pcall(tern.kv.get, "win_req_q")
+    local queue: { { seq: number, action: string, payload: string } } = {}
+    if okQ and type(prevQ) == "table" then
+        for _, item in prevQ do
+            if type(item) == "table" and tonumber(item.seq) then
+                local s = tonumber(item.seq) :: number
+                if s > winReqSeq then
+                    winReqSeq = s
+                end
+
+                table.insert(queue, { seq = s, action = tostring(item.action or ""), payload = tostring(item.payload or "") })
+            end
+        end
+    end
+
     local ok, prev = pcall(tern.kv.get, "win_req")
     if ok and type(prev) == "table" and tonumber(prev.seq) then
         local ps = tonumber(prev.seq) :: number
@@ -220,7 +237,19 @@ local function emitWindowReq(action: string, payload: string)
     end
 
     winReqSeq += 1
-    pcall(tern.kv.set, "win_req", { seq = winReqSeq, action = action, payload = payload, at = tern.now() })
+    local entry = { seq = winReqSeq, action = action, payload = payload }
+    table.insert(queue, entry)
+    while #queue > 12 do
+        table.remove(queue, 1)
+    end
+
+    table.insert(hostWinReqs, entry)
+    while #hostWinReqs > 16 do
+        table.remove(hostWinReqs, 1)
+    end
+
+    pcall(tern.kv.set, "win_req_q", queue)
+    pcall(tern.kv.set, "win_req", entry)
 end
 
 local function loadRecentDisasm(): { { path: string, name: string, ext: string, dir: string } }
@@ -497,6 +526,7 @@ tern.block.define("hub", {
             schedulePoll()
         elseif k == "refresh" then
             refreshBlock(bs, true)
+            cx:toast("info", "Prism", "Refreshed")
         elseif k == "select_run" then
             bs.selectedRunId = v
             rpcCall("run_detail", { id = v }, function(ok, data)
@@ -776,6 +806,16 @@ tern.on("message", function(ev: HostMessage)
             ev:reply({ ok = ok, data = data, error = err })
         end)
         return nil
+    elseif d.action == "drain_win_reqs" then
+        local afterSeq = tonumber(d.after) or 0
+        local outReqs: { { seq: number, action: string, payload: string } } = {}
+        for _, item in hostWinReqs do
+            if item.seq > afterSeq then
+                table.insert(outReqs, item)
+            end
+        end
+
+        return { reqs = outReqs }
     elseif d.action == "restart_rpc" then
         restartAttempts = 0
         stopRpc()

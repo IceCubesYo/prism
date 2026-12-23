@@ -480,7 +480,7 @@ function M.renderSettings(st: any, snap: any, model: any, actions: any): { dom.V
             h("div", "set-vtd", { class = "kv-desc mono", text = tostring(v.rootPath or "~/.ai-orchestrator/vaults") }),
         }),
         h("div", "set-vtc", { class = "kv-ctrl" }, {
-            h("button", "set-vt-init", { class = "btn btn-sm", text = "Init templates", on = { click = function(u) actions.callTool(u, "vault_update_settings", { project = v.activeProject, initVault = true }) end } }),
+            h("button", "set-vt-init", { class = "btn btn-sm", text = "Clean templates", on = { click = function(u) actions.callTool(u, "vault_update_settings", { project = v.activeProject, cleanTemplates = true }) end } }),
             h("button", "set-vt-imp", { class = "btn btn-sm", text = "Import folder…", on = { click = function(u) actions.openModal(u, "vault-import") end } }),
         }),
     }))
@@ -552,7 +552,7 @@ function M.renderShare(st: any, snap: any, model: any, actions: any): { dom.VNod
         h("div", "sh-ab", { class = "kv-row" }, {
             h("div", "sh-abi", { class = "kv-info" }, {
                 h("div", "sh-abt", { class = "kv-title", text = "Prism for Tern" }),
-                h("div", "sh-abd", { class = "kv-desc", text = "Version 1.0.6 · Made by icecubes" }),
+                h("div", "sh-abd", { class = "kv-desc", text = "Version 1.0.7 · Made by icecubes" }),
             }),
         }),
     }

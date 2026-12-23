@@ -6,7 +6,7 @@
 
 **Multi-AI orchestrator, 3D Swarm Studio, Vault Link Graph, and Disassembler hub built natively for [Tern](https://stencil.so/tern).**
 
-`v1.0.6` · `Built for Tern & OMP`
+`v1.0.7` · `Built for Tern & OMP`
 
 <br/>
 
@@ -33,7 +33,7 @@ Every feature is cleanly split between **per-project isolation** and **global wo
 
 - **OMP-Linked Providers & Routing** — Automatically reads every account and model connected in OMP (`anthropic`, `openai-codex`, `antigravity-cli`, `stencil`, `google`, `openrouter`, and more) and routes 22+ task categories to your preferred models with optional strict fail-closed behavior.
 - **3D Swarm Studio** — Orbitable isometric 3D network visualizing your orchestrator, active subagents, MCP servers, live Tern panes, and project Vault with per-run step timelines and live output inspection.
-- **Per-Project Vault & Link Graph** — Built-in project memory (`00-Index.md`, decisions, sessions, contacts, worker reports) designed to save tokens across sessions, visualized with a smooth interactive link graph where you can drag nodes, filter by folder or tag, and open notes directly.
+- **Clean Per-Project Vault & Link Graph** — Project vaults stay completely clean with zero template clutter on disk (templates live in the backend), storing only real project notes, decisions, sessions, and worker reports visualized in a 60 FPS interactive link graph.
 - **Tern Disassembler Hub** — Built-in file and folder browser (`.exe`, `.dll`, `.i64`, `.idb`, `.bndb`, `.so`, `.elf`, `.wasm`), recent files, folder scanner, and synced engine controls for **IDA Pro**, **Ghidra**, **Binary Ninja**, and **Static** mode.
 - **Persistent Markdown Notes** — Full-height split `.md` workspace (read preview + monospace editor, up to 64 KB per note) automatically included in every session for your coding style, conventions, and rules.
 - **Live Account Quotas & Usage** — Tracks run history and syncs live quota bars, reset timers, plan tiers, and saved resets straight from OMP.
@@ -139,6 +139,6 @@ Open **Prism → Share** to export or import your routing rules and MCP template
 
 <div align="center">
 
-**Prism v1.0.6** · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)
+**Prism v1.0.7** · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)
 
 </div>

@@ -683,7 +683,7 @@ function M.buildCanvas(gs: GraphState, searchQuery: string): { { any } }
             "text",
             CX - 190,
             CY,
-            "No links yet — connect notes with [[wikilinks]] to populate the graph.",
+            "No project docs yet — add notes and connect them with [[wikilinks]] to populate the graph.",
             size = 13,
             weight = 500,
             ink = "--t3",

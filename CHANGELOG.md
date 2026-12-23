@@ -2,6 +2,13 @@
 
 All notable changes to **Prism** are documented here.
 
+## 1.0.7
+
+### Improved
+- **Clean per-project Vaults (backend-owned templates)**: Moved all Vault templates (`blank`, `note`, `session`, `worker-report`, `decision`, `contact`, `overview`, `active`) into the Prism backend (`vault_write` now accepts `template` + `title`). New project vaults start cleanly at `0 docs` with zero boilerplate `99-Templates/` or `_Index.md` clutter, and untouched legacy starter templates are automatically pruned while leaving every edited project document untouched.
+- **Hard OMP delegation rules & exact Bash 5.3 / `mcp-prism` CLI instructions**: Updated Prism's global `AGENTS.md` and `SKILL.md` with explicit delegation triggers (>2 file reads, multi-file edits, multi-subsystem tasks, and specialist routes), POSIX Bash 5.3 script path resolution (`$APPDATA/Tern/...` instead of PowerShell `$env:APPDATA`), and copy-pasteable `mcp-prism` CLI JSON examples for Vault and detached runs.
+- **Worker recursion guard & piped stdin prompts**: `run-worker.mjs` now tags delegated OMP runs with `[PRISM WORKER MODE]` + `PRISM_WORKER=1` so workers execute directly without recursively spawning nested workers, and pipes prompts over stdin so leading dashes and long briefs never break CLI flag parsing.
+
 ## 1.0.6
 
 ### Improved

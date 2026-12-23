@@ -6,12 +6,11 @@ local h = dom.h
 local M = {}
 
 local FOLDER_LABELS: { [string]: string } = {
-    [""] = "Dashboard",
+    [""] = "Root",
     ["02-Notes"] = "Notes",
     ["03-Sessions"] = "Sessions",
     ["04-Decisions"] = "Decisions",
     ["05-Contacts"] = "Contacts",
-    ["99-Templates"] = "Templates",
     ["01-Active-Context"] = "Active Context",
 }
 
@@ -19,9 +18,11 @@ local TEMPLATES: { { id: string, label: string } } = {
     { id = "blank", label = "Blank" },
     { id = "note", label = "Note" },
     { id = "session", label = "Session Log" },
-    { id = "adr", label = "Decision ADR" },
+    { id = "decision", label = "Decision ADR" },
     { id = "contact", label = "Contact" },
-    { id = "report", label = "Worker Report" },
+    { id = "worker-report", label = "Worker Report" },
+    { id = "overview", label = "Overview" },
+    { id = "active", label = "Active Context" },
 }
 
 local function folderLabel(k: string): string
@@ -34,23 +35,6 @@ end
 local function topOf(p: string): string
     local slash = string.find(p, "/", 1, true)
     return if slash then string.sub(p, 1, slash - 1) else ""
-end
-
-local function templateBody(tpl: string, title: string): string
-    local t = if title ~= "" then title else "Untitled"
-    if tpl == "note" then
-        return "---\ntitle: " .. t .. "\ntype: note\ntags: [note]\n---\n\n# " .. t .. "\n\n"
-    elseif tpl == "session" then
-        return "---\ntitle: " .. t .. "\ntype: session-log\ntags: [session]\n---\n\n# " .. t .. "\n\n## Goal\n\n## Progress\n\n## Decisions\n\n## Next\n"
-    elseif tpl == "adr" then
-        return "---\ntitle: " .. t .. "\ntype: decision\nstatus: proposed\ntags: [decision]\n---\n\n# ADR: " .. t .. "\n\n## Context\n\n## Decision\n\n## Consequences\n"
-    elseif tpl == "contact" then
-        return "---\ntitle: " .. t .. "\ntype: contact\ntags: [contact]\n---\n\n# " .. t .. "\n\n## Role\n\n## Contact\n\n## Notes\n"
-    elseif tpl == "report" then
-        return "---\ntitle: " .. t .. "\ntype: worker-report\nstatus: done\ntags: [report]\n---\n\n# " .. t .. "\n\n## Summary\n\n## Files Changed\n\n## Verification\n\n## Next\n"
-    end
-
-    return "# " .. t .. "\n\n"
 end
 
 function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
@@ -555,7 +539,7 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
             end
 
             if #groupKeys == 0 then
-                table.insert(treeKids, h("div", "vt-empty", { class = "empty-box", text = if filtering then "No docs match. Press Enter to search note bodies." else "Vault is empty. Click + New doc." }))
+                table.insert(treeKids, h("div", "vt-empty", { class = "empty-box", text = if filtering then "No docs match. Press Enter to search note bodies." else "No project docs yet. Click + New doc or let OMP save findings here." }))
             end
         end
 
@@ -618,7 +602,7 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
 
         local readerKids: { dom.VNode } = {}
         if not doc then
-            table.insert(readerKids, h("div", "vt-nodoc", { class = "empty-box", text = "Select a Vault document or click + New doc." }))
+            table.insert(readerKids, h("div", "vt-nodoc", { class = "empty-box", text = "Select a project doc or click + New doc. Templates live in the backend." }))
         else
             local dp = tostring(doc.path)
             local editing = st.vaultEditing == true
@@ -858,11 +842,11 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
                         local sl = string.gsub(t, '[\\/:*?"<>|]+', "-")
                         local fl = st.draft("vn:folder", "02-Notes")
                         local p = (if fl ~= "" then (fl .. "/") else "") .. sl .. ".md"
-                        local body = templateBody(st.draft("vn:tpl", "note"), t)
+                        local tpl = st.draft("vn:tpl", "note")
                         st.selectedNotePath = p
                         st.vaultMode = "explorer"
                         actions.closeModal(u)
-                        actions.callTool(u, "vault_write", { project = vault.activeProject, path = p, content = body, overwrite = false })
+                        actions.callTool(u, "vault_write", { project = vault.activeProject, path = p, template = tpl, title = t, overwrite = false })
                     end,
                 },
             }),
@@ -907,15 +891,15 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
         table.insert(out, U.modalEl("m-vman", "Project Vault Settings", projName .. " · " .. vaultPath, {
             h("div", "vm-init-row", { class = "kv-row" }, {
                 h("div", "vm-ii", { class = "kv-info" }, {
-                    h("div", "vm-it", { class = "kv-title", text = "Starter folders & templates" }),
-                    h("div", "vm-id", { class = "kv-desc", text = "Creates any missing folders (02-Notes, 03-Sessions, 04-Decisions, 05-Contacts, 99-Templates). Never overwrites." }),
+                    h("div", "vm-it", { class = "kv-title", text = "Clean unused templates" }),
+                    h("div", "vm-id", { class = "kv-desc", text = "Templates live in the backend so only real project docs stay in your Vault. Removes untouched legacy template files only." }),
                 }),
                 h("button", "vm-ibtn", {
                     class = "btn btn-sm",
-                    text = "Initialize",
+                    text = "Clean",
                     on = {
                         click = function(u)
-                            actions.callTool(u, "vault_update_settings", { project = vault.activeProject, initVault = true })
+                            actions.callTool(u, "vault_update_settings", { project = vault.activeProject, cleanTemplates = true })
                         end,
                     },
                 }),

@@ -20895,63 +20895,31 @@ tags: [${type}]
 ---
 
 `;
-var VAULT_TEMPLATES = {
-  "00-Overview.md": `---
-title: Project Overview
-type: overview
-updated: ${TODAY}
-tags: [overview]
----
+var VAULT_TEMPLATE_ALIASES = {
+  blank: "blank",
+  note: "note",
+  session: "session",
+  "session-log": "session",
+  "worker-report": "worker-report",
+  report: "worker-report",
+  decision: "decision",
+  adr: "decision",
+  contact: "contact",
+  overview: "overview",
+  active: "active"
+};
+var BACKEND_TEMPLATES = {
+  blank: ({ title }) => `# ${title}
 
-# Project Overview
-
-This Vault holds the shared memory for this project only.
-
-- [[01-Active]] \u2014 what is being worked on right now
-- [[02-Notes/_Index]] \u2014 research, architecture notes, how-tos
-- [[03-Sessions/_Index]] \u2014 session logs and handoffs
-- [[04-Decisions/_Index]] \u2014 decisions (ADRs)
-- [[05-Contacts/_Index]] \u2014 people and teams
-- Templates live in \`99-Templates/\`
 `,
-  "01-Active.md": `${fmBlock("Active Context", "active-context")}# Active Context
-
-## Current Focus
-- _(nothing yet)_
-
-## In Progress
-- _(nothing yet)_
-
-## Blockers
-- _(none)_
-
-## Recent Decisions
-- _(none)_
-`,
-  "02-Notes/_Index.md": `${fmBlock("Notes Index", "index")}# Notes
-
-Research, architecture notes, bug analyses and how-tos (start from [[99-Templates/Note]]).
-`,
-  "03-Sessions/_Index.md": `${fmBlock("Sessions Index", "index")}# Sessions
-
-Log significant work sessions here (start from [[99-Templates/Session-Log]]).
-`,
-  "04-Decisions/_Index.md": `${fmBlock("Decisions Index", "index")}# Decisions
-
-Architecture/design decisions (start from [[99-Templates/Decision-ADR]]).
-`,
-  "05-Contacts/_Index.md": `${fmBlock("Contacts Index", "index")}# Contacts
-
-People and teams (start from [[99-Templates/Contact]]).
-`,
-  "99-Templates/Note.md": `---
-title: <Title>
+  note: ({ title, date }) => `---
+title: ${title}
 type: note
-updated: ${TODAY}
+updated: ${date}
 tags: [note]
 ---
 
-# <Title>
+# ${title}
 
 ## Summary
 
@@ -20959,14 +20927,14 @@ tags: [note]
 
 ## Related
 `,
-  "99-Templates/Session-Log.md": `---
-title: Session ${TODAY}
+  session: ({ title, date }) => `---
+title: ${title}
 type: session
-updated: ${TODAY}
+updated: ${date}
 tags: [session]
 ---
 
-# Session ${TODAY}
+# ${title}
 
 ## Goal
 
@@ -20976,15 +20944,15 @@ tags: [session]
 
 ## Next steps
 `,
-  "99-Templates/Worker-Report.md": `---
-title: Worker Report
+  "worker-report": ({ title, date }) => `---
+title: ${title}
 type: worker-report
 status: done
-updated: ${TODAY}
+updated: ${date}
 tags: [worker-report]
 ---
 
-# Worker Report
+# ${title}
 
 ## Status
 
@@ -20996,15 +20964,15 @@ tags: [worker-report]
 
 ## Next / Blockers
 `,
-  "99-Templates/Decision-ADR.md": `---
-title: <Decision>
+  decision: ({ title, date }) => `---
+title: ${title}
 type: decision
 status: accepted
-updated: ${TODAY}
+updated: ${date}
 tags: [decision, adr]
 ---
 
-# <Decision>
+# ADR: ${title}
 
 ## Context
 
@@ -21012,50 +20980,135 @@ tags: [decision, adr]
 
 ## Consequences
 `,
-  "99-Templates/Contact.md": `---
-title: <Name>
+  contact: ({ title, date }) => `---
+title: ${title}
 type: contact
-updated: ${TODAY}
+updated: ${date}
 tags: [contact]
 ---
 
-# <Name>
+# ${title}
 
-- Role:
-- Contact:
-- Notes:
+## Role
+
+## Contact
+
+## Notes
+`,
+  overview: ({ title, date, workspacePath }) => `---
+title: ${JSON.stringify(title)}
+${workspacePath ? `workspace: ${JSON.stringify(String(workspacePath))}
+` : ""}type: overview
+updated: ${date}
+tags: [overview]
+---
+
+# ${title}
+
+## Architecture
+
+## Key Paths
+
+## Notes
+`,
+  active: ({ title, date }) => `---
+title: ${title}
+type: active-context
+updated: ${date}
+tags: [active-context]
+---
+
+# ${title}
+
+## Current Focus
+
+## In Progress
+
+## Blockers
+
+## Recent Decisions
 `
 };
-function initVaultStructure(vaultRoot, opts = {}) {
-  const { projectName, workspacePath, onlyIfEmpty = false } = opts || {};
+function listVaultTemplateIds() {
+  return Object.keys(BACKEND_TEMPLATES);
+}
+function renderVaultTemplate(templateId, opts = {}) {
+  const key = VAULT_TEMPLATE_ALIASES[String(templateId || "note").trim().toLowerCase()];
+  if (!key || !BACKEND_TEMPLATES[key]) throw new Error(`Unknown template "${templateId}". Available: ${listVaultTemplateIds().join(", ")}`);
+  const date3 = new Date().toISOString().slice(0, 10);
+  const title = String(opts.title || (key === "active" ? "Active Context" : key === "worker-report" ? "Worker Report" : key === "session" ? `Session ${date3}` : "Untitled")).replace(/[\r\n]+/g, " ").trim();
+  const base = BACKEND_TEMPLATES[key]({ title, date: date3, workspacePath: opts.workspacePath || "" });
+  const body = typeof opts.content === "string" ? opts.content.trim() : "";
+  if (!body) return base;
+  if (/^---\r?\n/.test(body)) return body.endsWith("\n") ? body : `${body}
+`;
+  const fmEnd = base.indexOf("\n---\n");
+  if (fmEnd >= 0) {
+    const fm = base.slice(0, fmEnd + 5);
+    const heading = /^#\s+/.test(body) ? "" : `# ${title}
+
+`;
+    return `${fm}
+${heading}${body}
+`;
+  }
+  const heading = /^#\s+/.test(body) ? "" : `# ${title}
+
+`;
+  return `${heading}${body}
+`;
+}
+function isUntouchedBoilerplate(rel, raw) {
+  const norm = String(raw ?? "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").trim();
+  if (rel.startsWith("99-Templates/")) {
+    return norm.includes("updated: {{date}}") || norm.includes('updated: "{{YYYY-MM-DD}}"') || norm.includes('created: "{{YYYY-MM-DD}}"');
+  }
+  if ((rel === "02-Notes/_Index.md" || rel === "03-Sessions/_Index.md" || rel === "04-Decisions/_Index.md" || rel === "05-Contacts/_Index.md") && norm.length < 280) {
+    return norm.includes("(start from [[99-Templates/");
+  }
+  if (rel === "00-Overview.md" && norm.length < 700) {
+    return norm.includes("This Vault holds the shared memory for this project only.") && norm.includes("- Templates live in `99-Templates/`");
+  }
+  if (rel === "01-Active.md" && norm.length < 340) {
+    return norm.includes("## Current Focus\n- _(nothing yet)_") && norm.includes("## In Progress\n- _(nothing yet)_") && norm.includes("## Blockers\n- _(none)_") && norm.includes("## Recent Decisions\n- _(none)_");
+  }
+  return false;
+}
+function pruneUntouchedTemplates(vaultRoot) {
   const root = path.resolve(vaultRoot);
-  fs.mkdirSync(root, { recursive: true });
-  if (onlyIfEmpty && countMd(root) > 0) return { vaultPath: root, created: [], existed: 0, skipped: true };
-  const date3 = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-  const created = [];
-  let existed = 0;
-  for (const [rel, tpl] of Object.entries(VAULT_TEMPLATES)) {
-    const abs = path.join(root, ...rel.split("/"));
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    let content = tpl;
-    if (rel === "00-Overview.md") {
-      const title = String(projectName || "Project Overview").replace(/[\r\n]+/g, " ").trim();
-      const ws = workspacePath ? `workspace: ${JSON.stringify(String(workspacePath))}
-` : "";
-      content = content.replace("title: Project Overview\n", `title: ${JSON.stringify(title)}
-${ws}`).replace("# Project Overview\n", `# ${title}
-`);
-    }
-    if (!rel.startsWith("99-Templates/")) content = content.split(TODAY).join(date3);
+  if (!fs.existsSync(root)) return { vaultPath: root, removed: [] };
+  const removed = [];
+  const files = walkMd(root);
+  for (const abs of files) {
+    const rel = path.relative(root, abs).replace(/\\/g, "/");
+    let raw = "";
     try {
-      fs.writeFileSync(abs, content, { encoding: "utf8", flag: "wx" });
-      created.push(rel);
-    } catch (e) {
-      if (e.code === "EEXIST") existed++;
-      else throw e;
+      raw = fs.readFileSync(abs, "utf8");
+    } catch {
+      continue;
+    }
+    if (!isUntouchedBoilerplate(rel, raw)) continue;
+    try {
+      fs.unlinkSync(abs);
+      invalidate(abs);
+      removed.push(rel);
+    } catch {
     }
   }
-  return { vaultPath: root, created, existed };
+  for (const d of ["99-Templates", "02-Notes", "03-Sessions", "04-Decisions", "05-Contacts"]) {
+    const absDir = path.join(root, d);
+    try {
+      if (fs.existsSync(absDir) && fs.readdirSync(absDir).length === 0) fs.rmdirSync(absDir);
+    } catch {
+    }
+  }
+  return { vaultPath: root, removed };
+}
+function initVaultStructure(vaultRoot, opts = {}) {
+  const root = path.resolve(vaultRoot);
+  fs.mkdirSync(root, { recursive: true });
+  const pruned = opts?.pruneTemplates ? pruneUntouchedTemplates(root).removed : [];
+  return { vaultPath: root, created: [], existed: 0, removed: pruned };
 }
 function parseScalar(v) {
   const t = v.trim();
@@ -21529,6 +21582,7 @@ function getVaultBrief(vaultRoot, { project, notes: persistent } = {}) {
     project: null,
     projects: legacyProjects,
     recentSessions: sessions.sort((a, b) => a.updatedAt < b.updatedAt ? 1 : -1).slice(0, 3).map((n) => ({ path: n.path, title: n.title, updatedAt: n.updatedAt, preview: n.preview })),
+    templates: listVaultTemplateIds(),
     persistentNotes: (Array.isArray(persistent) ? persistent : []).filter((n) => n && n.enabled !== false && String(n.content || "").trim()).map((n) => ({ id: String(n.id || ""), title: String(n.title || n.id || ""), scope: n.scope || "global", content: String(n.content).trim(), preview: String(n.content).trim().replace(/\s+/g, " ").slice(0, 140) }))
   };
   const q = String(project || "").trim().toLowerCase();
@@ -26057,7 +26111,7 @@ var StdioServerTransport = class {
 
 // server.mjs
 var HERE = path6.dirname(fileURLToPath(import.meta.url));
-var VERSION = "1.0.6";
+var VERSION = "1.0.7";
 var VAULT_ONLY = process.argv.includes("--vault-only");
 var AUTHOR = "icecubes";
 var log5 = (...a) => console.error("[ai-hub]", ...a);
@@ -26079,8 +26133,8 @@ function ensureProjectVault(projectHint, config2 = loadConfig()) {
   if (!vaultInited.has(proj.path)) {
     vaultInited.add(proj.path);
     try {
-      const r = initVaultStructure(proj.path, { projectName: proj.name, workspacePath: proj.workspacePath, onlyIfEmpty: true });
-      if (r.created.length) log5(`vault [${proj.id}] initialized at ${proj.path} (${r.created.length} files)`);
+      const r = initVaultStructure(proj.path, { projectName: proj.name, workspacePath: proj.workspacePath, pruneTemplates: true });
+      if (r.removed && r.removed.length) log5(`vault [${proj.id}] cleaned ${r.removed.length} untouched template file(s)`);
     } catch (e) {
       log5("vault init failed:", e?.message);
     }
@@ -26912,7 +26966,7 @@ var vtool = (name, def, fn) => vaultServer.registerTool(name, { ...def, _meta: B
 }));
 var RO = { readOnlyHint: true };
 var vpath = external_exports.string().min(1).describe('Vault-relative note path, e.g. "02-Notes/Foo" (.md optional; no "..")');
-var projectArg = external_exports.string().optional().describe("Project vault slug or workspace path (defaults to active Antigravity project)");
+var projectArg = external_exports.string().optional().describe("Project vault slug or workspace path (defaults to active Tern project)");
 var vroot = (hint) => ensureProjectVault(VAULT_ONLY && process.env.AI_ORCHESTRATOR_VAULT ? void 0 : hint).root;
 var UNLINKED_MSG = "No project vault is linked to this conversation yet. Pass `project` (slug or workspace path), or use vault_create_project / vault_switch_project to bind one. Refusing to read or write another project's vault.";
 var vscope = (project, extra) => {
@@ -26932,6 +26986,7 @@ vtool("vault_brief", {
   const cfg = loadConfig();
   const b = getVaultBrief(s.root, { project, notes: cfg.notes || [] });
   const out = [`Vault ${b.vaultPath}: ${b.counts.notes} notes (${b.counts.notesFolder} in 02-Notes), ${b.counts.decisions} decisions, ${b.counts.contacts} contacts, ${b.counts.sessions} sessions.`];
+  if (b.counts.notes === 0) out.push(`Empty project vault (backend templates available via vault_write --template: ${(b.templates || []).join(", ")}).`);
   if (b.overview) out.push(`
 ## ${b.overview.path}${b.overview.truncated ? " (first 30 lines)" : ""}
 ${b.overview.content}`);
@@ -27022,12 +27077,26 @@ ${n.content}`, n);
 });
 vtool("vault_write", {
   title: "Write Vault note",
-  description: "Create or replace a whole note (atomic; parent folders auto-created). Use vault_patch/vault_append for small edits. Set overwrite:false to fail if it exists.",
-  inputSchema: { project: projectArg, path: vpath, content: external_exports.string().max(5 * 1024 * 1024), overwrite: external_exports.boolean().optional().describe("Default true") }
-}, async ({ project, path: p, content, overwrite }, extra) => {
+  description: "Create or replace a whole note (atomic; parent folders auto-created). Optionally pass `template` (blank, note, session, worker-report, decision, contact, overview, active) and `title` to render from backend templates. Use vault_patch/vault_append for small edits.",
+  inputSchema: {
+    project: projectArg,
+    path: vpath,
+    content: external_exports.string().max(5 * 1024 * 1024).optional().describe("Markdown body or full document (optional when `template` is set)"),
+    template: external_exports.string().optional().describe("Backend template: blank, note, session, worker-report, decision, contact, overview, active"),
+    title: external_exports.string().optional().describe("Document title used with `template`"),
+    overwrite: external_exports.boolean().optional().describe("Default true")
+  }
+}, async ({ project, path: p, content, template, title, overwrite }, extra) => {
   const s = vscope(project, extra);
   if (s.res) return s.res;
-  const r = writeVaultNote(s.root, p, content, { overwrite: overwrite !== false });
+  let body = typeof content === "string" ? content : "";
+  if (template) {
+    const fallbackTitle = path6.basename(String(p || "Untitled"), ".md").replace(/[-_]+/g, " ").trim();
+    body = renderVaultTemplate(template, { title: title || fallbackTitle, content: body });
+  } else if (typeof content !== "string") {
+    throw new Error("Provide `content` or `template`.");
+  }
+  const r = writeVaultNote(s.root, p, body, { overwrite: overwrite !== false });
   return ok(`${r.created ? "Created" : "Updated"} ${r.path} (${r.sizeBytes} bytes).`, r);
 });
 vtool("vault_patch", {
@@ -27108,7 +27177,7 @@ if (!VAULT_ONLY) {
   });
   vtool("vault_create_project", {
     title: "Create project vault",
-    description: "Register a new per-project Vault with clean starter docs (or populate it from an existing folder of .md notes) and make it active.",
+    description: "Register a new clean per-project Vault (templates live in the backend) or import an existing folder of .md notes and make it active.",
     inputSchema: { name: external_exports.string().min(1).max(80), id: external_exports.string().optional(), workspacePath: external_exports.string().optional(), path: external_exports.string().optional(), importFrom: external_exports.string().optional(), overwrite: external_exports.boolean().optional() }
   }, async ({ name, id, workspacePath, path: vp, importFrom, overwrite }, extra) => {
     if (id && !PROJECT_ID_RE.test(id.trim())) bad("id must match /^[a-z0-9][a-z0-9_-]{0,47}$/");
@@ -27157,9 +27226,9 @@ if (!VAULT_ONLY) {
   });
   vtool("vault_update_settings", {
     title: "Vault settings",
-    description: 'Set the vaults root ("" = default ~/.ai-orchestrator/vaults) or a custom folder for one project ("" = <root>/<id>), create missing starter docs (never overwrites), and optionally import .md files from an existing folder.',
-    inputSchema: { rootPath: external_exports.string().optional().describe('Folder holding all project vaults; "" resets to the default'), project: external_exports.string().optional(), path: external_exports.string().optional().describe('Custom vault folder for the project; "" resets to <rootPath>/<id>'), initVault: external_exports.boolean().optional(), importFrom: external_exports.string().optional().describe("Folder to copy .md notes from"), overwrite: external_exports.boolean().optional().describe("Overwrite existing notes while importing (default false)") }
-  }, async ({ rootPath, project, path: p, initVault, importFrom, overwrite }) => {
+    description: 'Set the vaults root ("" = default ~/.ai-orchestrator/vaults) or a custom folder for one project ("" = <root>/<id>), clean untouched legacy template files (never touches edited notes), and optionally import .md files from an existing folder.',
+    inputSchema: { rootPath: external_exports.string().optional().describe('Folder holding all project vaults; "" resets to the default'), project: external_exports.string().optional(), path: external_exports.string().optional().describe('Custom vault folder for the project; "" resets to <rootPath>/<id>'), initVault: external_exports.boolean().optional(), cleanTemplates: external_exports.boolean().optional().describe("Remove untouched legacy starter/template files from this vault"), importFrom: external_exports.string().optional().describe("Folder to copy .md notes from"), overwrite: external_exports.boolean().optional().describe("Overwrite existing notes while importing (default false)") }
+  }, async ({ rootPath, project, path: p, initVault, cleanTemplates, importFrom, overwrite }) => {
     if (rootPath !== void 0) {
       const v = rootPath.trim() ? path6.resolve(expandHome(rootPath)) : "";
       if (v && fs6.existsSync(v) && !fs6.statSync(v).isDirectory()) bad("Vaults root must be a folder");
@@ -27180,11 +27249,14 @@ if (!VAULT_ONLY) {
     vaultInited.clear();
     const cfg = loadConfig();
     const { root, project: pr } = ensureProjectVault(proj.id, cfg);
-    let init = { created: [] };
-    if (initVault) init = initVaultStructure(root, { projectName: pr.name, workspacePath: pr.workspacePath, onlyIfEmpty: false });
+    let cleaned = { removed: [] };
+    if (cleanTemplates || initVault) cleaned = pruneUntouchedTemplates(root);
     let imp = null;
     if (importFrom && importFrom.trim()) imp = importFromDirectory(root, importFrom, { overwrite: !!overwrite });
-    return await done(`Vault [${pr.id}] at ${root}: ${init.created.length} starter files created${imp ? `; imported ${imp.imported}, skipped ${imp.skipped}` : ""}.`, { created: init.created, ...imp ? { imported: imp.imported, skipped: imp.skipped } : {} });
+    const parts = [`Vault [${pr.id}] at ${root}`];
+    if (cleanTemplates || initVault) parts.push(`cleaned ${cleaned.removed.length} untouched template file(s)`);
+    if (imp) parts.push(`imported ${imp.imported}, skipped ${imp.skipped}`);
+    return await done(parts.join(": ") + ".", { created: [], removed: cleaned.removed, ...imp ? { imported: imp.imported, skipped: imp.skipped } : {} });
   });
 }
 var IS_STDIO_ENTRY = !globalThis.__AI_HUB_EMBEDDED__ && path6.basename(process.argv[1] || "").toLowerCase() === "server.mjs";

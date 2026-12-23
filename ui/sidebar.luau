@@ -73,7 +73,7 @@ local function render(ui: PaneUI)
         h("div", "sb-head", { class = "sb-head" }, {
             h("div", "sb-title-col", {}, {
                 h("div", "sb-title", { class = "sb-title", text = "Prism" }),
-                h("div", "sb-sub", { class = "sb-sub", text = "v1.0.6" }),
+                h("div", "sb-sub", { class = "sb-sub", text = "v1.0.7" }),
             }),
             h("button", "sb-open-btn", {
                 class = "sb-btn sb-btn-primary",

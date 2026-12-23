@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const VERSION = "1.0.6";
+export const VERSION = "1.0.7";
 
 const OMP_PROVIDER_RE = /^[a-z0-9][a-z0-9_.:-]{0,63}$/i;
 const PERMISSION_MODES = ["bypassPermissions", "acceptEdits", "default"];
@@ -889,7 +889,9 @@ async function runOmpCli(c, ctx) {
         args.push("--add-dir", path.resolve(dir));
     }
 
-    const sysParts = [];
+    const sysParts = [
+        `[PRISM WORKER MODE] You are a delegated Prism worker (category=${ctx.tracker.d.category}, run=${ctx.tracker.id}), NOT the top-level orchestrator. Execute your assigned task directly using your tools and NEVER spawn nested Prism workers (do not run run-worker.mjs, run-swarm.mjs, or ai_hub_launch_run).`,
+    ];
     if (ctx.systemHint)
         sysParts.push(ctx.systemHint);
 
@@ -907,9 +909,7 @@ async function runOmpCli(c, ctx) {
         args.push("--only-mcp", [...new Set(allowedMcps)].join(","));
     }
 
-    args.push(ctx.prompt);
-
-    const env = { ...process.env, NO_COLOR: "1" };
+    const env = { ...process.env, NO_COLOR: "1", PRISM_WORKER: "1" };
     if (ctx.projectVault?.path)
         env.AI_ORCHESTRATOR_VAULT = ctx.projectVault.path;
 
@@ -917,13 +917,16 @@ async function runOmpCli(c, ctx) {
         env.AI_ORCHESTRATOR_PROJECT = ctx.projectVault.id;
 
     return new Promise((resolve) => {
-        const sp = buildSpawn(exe, args, { cwd: ctx.cwd, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+        const sp = buildSpawn(exe, args, { cwd: ctx.cwd, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
         let child;
         try {
             child = spawn(sp.file, sp.argv, sp.opts);
         } catch (err) {
             return resolve(fail("other", `OMP spawn failed: ${err.message}`));
         }
+
+        child.stdin.on("error", () => {});
+        child.stdin.end(String(ctx.prompt || ""), "utf8");
 
         if (child.pid) {
             ctx.tracker.set({ childPid: child.pid, via: "omp" });
@@ -1164,7 +1167,7 @@ export async function main(argv) {
         process.stderr.write(`[warn] --vault-note ignored: invalid relative path.\n`);
 
     const directive = noteAbs
-        ? `\n\n[VAULT PERSISTENCE] Save detailed findings and logs to Vault note '${note}' using the prism MCP Vault tools (vault_read / vault_write / vault_patch / vault_append; scoped to project '${projectVault.id}'); if unavailable, write directly to ${noteAbs}. Return only a concise structured summary (<= 20 lines) to stdout.`
+        ? `\n\n[VAULT PERSISTENCE] Save detailed findings and logs to Vault note '${note}' via bash using \`mcp-prism vault write\` / \`mcp-prism vault patch\` / \`mcp-prism vault append\` (scoped to project '${projectVault.id}'); if unavailable, write directly to ${noteAbs}. Return only a concise structured summary (<= 20 lines) to stdout.`
         : "";
     const systemHint = String((cfg.categories[categoryId] || {}).systemHint || "").trim();
     let notesBlock = "";

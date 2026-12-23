@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const VERSION = "1.0.7";
+export const VERSION = "1.1.0";
 
 const OMP_PROVIDER_RE = /^[a-z0-9][a-z0-9_.:-]{0,63}$/i;
 const PERMISSION_MODES = ["bypassPermissions", "acceptEdits", "default"];
@@ -1167,7 +1167,7 @@ export async function main(argv) {
         process.stderr.write(`[warn] --vault-note ignored: invalid relative path.\n`);
 
     const directive = noteAbs
-        ? `\n\n[VAULT PERSISTENCE] Save detailed findings and logs to Vault note '${note}' via bash using \`mcp-prism vault write\` / \`mcp-prism vault patch\` / \`mcp-prism vault append\` (scoped to project '${projectVault.id}'); if unavailable, write directly to ${noteAbs}. Return only a concise structured summary (<= 20 lines) to stdout.`
+        ? `\n\n[VAULT PERSISTENCE] Save detailed findings and logs to Vault note '${note}' via bash using \`mcp__prism_vault_write\` / \`mcp__prism_vault_patch\` / \`mcp__prism_vault_append\` with \`--project "${cwd.replace(/\\/g, "/")}"\`; if unavailable, write directly to ${noteAbs}. Return only a concise structured summary (<= 20 lines) to stdout.`
         : "";
     const systemHint = String((cfg.categories[categoryId] || {}).systemHint || "").trim();
     let notesBlock = "";

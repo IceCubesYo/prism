@@ -2,6 +2,13 @@
 
 All notable changes to **Prism** are documented here.
 
+## 1.1.0
+
+### Added
+- **Native OMP Subagent Routing (`~/.omp/agent/agents/*.md` + `task.agentModelOverrides`)**: Prism now syncs your Routing table directly into OMP's native subagent system (`scout`, `reviewer`, `security-reviewer`, `task`, `sonic`, plus specialist agents `debugger`, `architect`, `frontend`, `reverser`, `tester`, `researcher`, `designer`, `perf`, `devops`, `data`, `writer`, `artist`, `modeler-3d`, and any custom categories). Every edit in **Prism → Routing** or **MCPs** syncs automatically with `task.showResolvedModelBadge` and `task.eager: preferred`, so OMP's own `task` tool runs your Prism-routed models and MCPs automatically.
+- **Lean Direct Vault MCP (`--vault-only`)**: Replaced the 44-tool `prism` OMP MCP entry (which OMP collapsed behind a namespace CLI due to `mcp.namespaceThreshold: 12`) with the lean 9-tool Vault-only `prism` server (`mcp__prism_vault_brief`, `list`, `search`, `read`, `write`, `patch`, `append`, `rename`, `delete`) so OMP sees every Vault command and description directly at top level.
+- **Live Native OMP Subagent Streaming in 3D Swarm Studio & Usage**: Prism now watches OMP's native `task` subagent session logs (`~/.omp/agent/sessions/...`) in real time (cached by mtime/size), automatically streaming live & finished OMP subagents and multi-agent swarms into **3D Swarm Studio**, **Workspace**, **Table**, **Inspector**, **Sidebar**, **Widget**, and **Usage**.
+
 ## 1.0.7
 
 ### Improved

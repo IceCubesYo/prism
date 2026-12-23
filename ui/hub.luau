@@ -716,7 +716,7 @@ renderFull = function(ui: PaneUI)
                 }),
                 h("nav", "hub-nav", { class = "hub-nav" }, navKids),
                 h("div", "hub-rf", { class = "hub-rail-foot" }, {
-                    h("span", "hub-vr", { class = "mono", text = "v1.0.7" }),
+                    h("span", "hub-vr", { class = "mono", text = "v1.1.0" }),
                 }),
             }),
             h("div", "hub-main", { class = "hub-main" }, {

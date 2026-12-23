@@ -389,7 +389,7 @@ local function schedulePoll()
         return
     end
 
-    local ms = if hostSummary.activeRuns > 0 then 2000 else 6500
+    local ms = if hostSummary.activeRuns > 0 then 2000 else 3000
     pollTimer = tern.timer(ms, function()
         pollTimer = nil
         if next(openBlocks) == nil then

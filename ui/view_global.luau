@@ -4,6 +4,39 @@ local h = dom.h
 
 local M = {}
 
+local OMP_AGENTS: { [string]: string } = {
+    reading = "scout",
+    review = "reviewer",
+    security = "security-reviewer",
+    coding = "task",
+    summarization = "sonic",
+    debugging = "debugger",
+    architecture = "architect",
+    frontend = "frontend",
+    reversing = "reverser",
+    testing = "tester",
+    research = "researcher",
+    design = "designer",
+    performance = "perf",
+    devops = "devops",
+    data = "data",
+    writing = "writer",
+    art = "artist",
+    ["3d"] = "modeler-3d",
+    general = "task",
+    automation = "devops",
+    brainstorming = "architect",
+    translation = "sonic",
+}
+
+local function ompAgentFor(cid: string): string
+    if OMP_AGENTS[cid] then
+        return OMP_AGENTS[cid]
+    end
+
+    return "prism-" .. cid
+end
+
 local ROUTE_GROUPS: { { id: string, label: string } } = {
     { id = "all", label = "All" },
     { id = "engineering", label = "Engineering" },
@@ -321,10 +354,11 @@ function M.renderRouting(st: any, snap: any, model: any, actions: any): { dom.VN
                 st.ctxTargets["rt-r-" .. cid] = { kind = "route", id = cid, cat = c }
             end
 
+            local agName = ompAgentFor(cid)
             table.insert(rows, h("div", "rt-r-" .. cid, { class = "tbl-row g-routes-full" }, {
                 h("div", "rt-c1-" .. cid, { class = "min-w-0" }, {
                     h("div", "rt-n-" .. cid, { class = "cell-main truncate", text = tostring(c.label or cid) }),
-                    h("div", "rt-s-" .. cid, { class = "cell-sub mono truncate", text = cid }),
+                    h("div", "rt-s-" .. cid, { class = "cell-sub mono truncate", text = cid .. " · agent:" .. agName }),
                 }),
                 h("div", "rt-c2-" .. cid, { class = "min-w-0" }, {
                     h("div", "rt-m-" .. cid, { class = "mono cell-main truncate", text = effMod }),

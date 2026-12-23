@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { createRequire } from "node:module"; const require = createRequire(import.meta.url);
+import * as ompBridge from "./omp-bridge.mjs";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -23670,6 +23671,12 @@ function updateConfig(fn) {
   const r = fn(cfg);
   const next = normalizeConfig(cfg);
   writeJsonAtomic2(configPath(), next);
+  try {
+    if (typeof VAULT_ONLY === "undefined" || !VAULT_ONLY) {
+      ompBridge.syncPrismToOmp({ cfg: next, pluginRoot: typeof PLUGIN_ROOT !== "undefined" ? PLUGIN_ROOT : "" });
+    }
+  } catch {
+  }
   return r === void 0 ? next : r;
 }
 function loadSecrets() {
@@ -23930,6 +23937,8 @@ function readUsageSummary(limit = 50, providerStates = null) {
   const rows = [];
   let totalMs = 0;
   const catMs = {};
+  const parsedUsage = [];
+  const seenSessionIds = new Set();
   for (const line of text.split("\n")) {
     const t = line.trim();
     if (!t) continue;
@@ -23940,6 +23949,14 @@ function readUsageSummary(limit = 50, providerStates = null) {
       continue;
     }
     if (!o || typeof o !== "object" || Array.isArray(o)) continue;
+    if (typeof o.sessionId === "string" && o.sessionId) seenSessionIds.add(o.sessionId);
+    parsedUsage.push(o);
+  }
+  try {
+    for (const o of ompBridge.ompSubagentUsageRows({ cfg: loadConfig(), seenSessionIds })) parsedUsage.push(o);
+  } catch {
+  }
+  for (const o of parsedUsage) {
     const provider = str2(o.provider) || "unknown";
     const category = str2(o.category) || "unknown";
     const okRun = o.status === "ok";
@@ -24281,9 +24298,12 @@ function listRuns({ project, status, limit = 60 } = {}) {
   for (const { rec, file } of swarmRecs) {
     healSwarm(rec, file, runRecs.filter((r) => r.swarmId === rec.id));
   }
+  const ompData = ompBridge.scanOmpSubagents({ project, cfg: loadConfig() });
+  const seenSid = new Set(runRecs.map((r) => r.sessionId).filter(Boolean));
+  const ompRuns = (ompData.runs || []).filter((r) => !r.sessionId || !seenSid.has(r.sessionId));
   const matchProject = (x) => !project || x.project === project;
-  let runs = runRecs.filter(matchProject);
-  const swarms = swarmRecs.map((s) => s.rec).filter(matchProject);
+  let runs = [...runRecs.filter(matchProject), ...ompRuns];
+  const swarms = [...swarmRecs.map((s) => s.rec).filter(matchProject), ...(ompData.swarms || [])];
   const counts = {
     all: runs.length,
     running: runs.filter((r) => r.status === "running").length,
@@ -24301,6 +24321,7 @@ function listRuns({ project, status, limit = 60 } = {}) {
 }
 function getRunDetail(id, { project } = {}) {
   const safe = checkId(id);
+  if (safe.startsWith("omp-")) return ompBridge.getOmpSubagentDetail(safe, { project, cfg: loadConfig() });
   const file = runFile(safe);
   const rec = readJson3(file);
   if (!rec) throw new Error(`Run not found: ${safe}`);
@@ -26111,7 +26132,7 @@ var StdioServerTransport = class {
 
 // server.mjs
 var HERE = path6.dirname(fileURLToPath(import.meta.url));
-var VERSION = "1.0.7";
+var VERSION = "1.1.0";
 var VAULT_ONLY = process.argv.includes("--vault-only");
 var AUTHOR = "icecubes";
 var log5 = (...a) => console.error("[ai-hub]", ...a);
@@ -26966,7 +26987,7 @@ var vtool = (name, def, fn) => vaultServer.registerTool(name, { ...def, _meta: B
 }));
 var RO = { readOnlyHint: true };
 var vpath = external_exports.string().min(1).describe('Vault-relative note path, e.g. "02-Notes/Foo" (.md optional; no "..")');
-var projectArg = external_exports.string().optional().describe("Project vault slug or workspace path (defaults to active Tern project)");
+var projectArg = external_exports.string().optional().describe("Current workspace directory path (e.g. C:/path/to/repo) or project slug — pass your cwd to target this project's Vault");
 var vroot = (hint) => ensureProjectVault(VAULT_ONLY && process.env.AI_ORCHESTRATOR_VAULT ? void 0 : hint).root;
 var UNLINKED_MSG = "No project vault is linked to this conversation yet. Pass `project` (slug or workspace path), or use vault_create_project / vault_switch_project to bind one. Refusing to read or write another project's vault.";
 var vscope = (project, extra) => {
@@ -27119,28 +27140,28 @@ vtool("vault_append", {
   const r = appendVaultNote(s.root, p, content, { heading });
   return ok(`${r.created ? "Created" : "Appended to"} ${r.path}${r.heading ? ` under "${r.heading}"` : ""}.`, r);
 });
+vtool("vault_rename", {
+  title: "Rename/move Vault note",
+  description: "Move a note and (by default) rewrite [[wikilinks]] that pointed to it across the Vault.",
+  inputSchema: { project: projectArg, from: vpath, to: vpath, updateLinks: external_exports.boolean().optional().describe("Default true") }
+}, async ({ project, from, to, updateLinks }, extra) => {
+  const s = vscope(project, extra);
+  if (s.res) return s.res;
+  const r = renameVaultNote(s.root, from, to, { updateLinks: updateLinks !== false });
+  return ok(`Moved ${r.from} \u2192 ${r.to}; updated ${r.updatedLinks} link${r.updatedLinks === 1 ? "" : "s"} in ${r.updatedFiles.length} file${r.updatedFiles.length === 1 ? "" : "s"}.`, r);
+});
+vtool("vault_delete", {
+  title: "Delete Vault note",
+  description: "Permanently delete a .md note from the Vault.",
+  inputSchema: { project: projectArg, path: vpath },
+  annotations: { destructiveHint: true }
+}, async ({ project, path: p }, extra) => {
+  const s = vscope(project, extra);
+  if (s.res) return s.res;
+  const r = deleteVaultNote(s.root, p);
+  return ok(`Deleted ${r.path}.`, r);
+});
 if (!VAULT_ONLY) {
-  vtool("vault_rename", {
-    title: "Rename/move Vault note",
-    description: "Move a note and (by default) rewrite [[wikilinks]] that pointed to it across the Vault.",
-    inputSchema: { project: projectArg, from: vpath, to: vpath, updateLinks: external_exports.boolean().optional().describe("Default true") }
-  }, async ({ project, from, to, updateLinks }, extra) => {
-    const s = vscope(project, extra);
-    if (s.res) return s.res;
-    const r = renameVaultNote(s.root, from, to, { updateLinks: updateLinks !== false });
-    return ok(`Moved ${r.from} \u2192 ${r.to}; updated ${r.updatedLinks} link${r.updatedLinks === 1 ? "" : "s"} in ${r.updatedFiles.length} file${r.updatedFiles.length === 1 ? "" : "s"}.`, r);
-  });
-  vtool("vault_delete", {
-    title: "Delete Vault note",
-    description: "Permanently delete a .md note from the Vault.",
-    inputSchema: { project: projectArg, path: vpath },
-    annotations: { destructiveHint: true }
-  }, async ({ project, path: p }, extra) => {
-    const s = vscope(project, extra);
-    if (s.res) return s.res;
-    const r = deleteVaultNote(s.root, p);
-    return ok(`Deleted ${r.path}.`, r);
-  });
   vtool("vault_graph", {
     title: "Vault link graph",
     description: "Nodes and edges of the Vault wikilink graph (unresolved links appear as ghost nodes with exists:false).",
@@ -27625,78 +27646,7 @@ rl.on("close", () => process.exit(0));
 process.on("SIGINT", () => process.exit(0));
 process.on("SIGTERM", () => process.exit(0));
 function ensureOmpIntegration(pluginRoot) {
-  try {
-    const serverPath = path7.join(pluginRoot, "core", "mcp-app", "dist", "server.mjs");
-    const skillSrc = path7.join(pluginRoot, "core", "skills", "prism", "SKILL.md");
-    const rulesSrc = path7.join(pluginRoot, "core", "rules", "AGENTS.md");
-    const ompAgentDir2 = path7.join(os5.homedir(), ".omp", "agent");
-    fs7.mkdirSync(ompAgentDir2, { recursive: true });
-    if (fs7.existsSync(serverPath)) {
-      const mcpFile = path7.join(ompAgentDir2, "mcp.json");
-      let doc = {};
-      try {
-        doc = JSON.parse(fs7.readFileSync(mcpFile, "utf8").replace(/^\uFEFF/, ""));
-        if (!doc || typeof doc !== "object" || Array.isArray(doc)) doc = {};
-      } catch {
-        doc = {};
-      }
-      const servers = doc.mcpServers && typeof doc.mcpServers === "object" && !Array.isArray(doc.mcpServers) ? doc.mcpServers : {};
-      const cur = servers.prism;
-      const staleOld = "ai-orchestrator_hub" in servers;
-      const alreadySet = cur && cur.command === "node" && Array.isArray(cur.args) && cur.args.length === 1 && cur.args[0] === serverPath;
-      if (!alreadySet || staleOld) {
-        delete servers["ai-orchestrator_hub"];
-        servers.prism = { command: "node", args: [serverPath] };
-        doc.mcpServers = servers;
-        const tmp = `${mcpFile}.${process.pid}.tmp`;
-        fs7.writeFileSync(tmp, JSON.stringify(doc, null, 2) + "\n", "utf8");
-        fs7.renameSync(tmp, mcpFile);
-      }
-    }
-    if (fs7.existsSync(skillSrc)) {
-      const skillDst = path7.join(ompAgentDir2, "skills", "prism", "SKILL.md");
-      const nextSkill = fs7.readFileSync(skillSrc, "utf8");
-      let prevSkill = "";
-      try {
-        prevSkill = fs7.readFileSync(skillDst, "utf8");
-      } catch {
-      }
-      if (prevSkill !== nextSkill) {
-        fs7.mkdirSync(path7.dirname(skillDst), { recursive: true });
-        fs7.writeFileSync(skillDst, nextSkill, "utf8");
-      }
-    }
-    if (fs7.existsSync(rulesSrc)) {
-      const rulesDst = path7.join(ompAgentDir2, "AGENTS.md");
-      const nextRules = fs7.readFileSync(rulesSrc, "utf8").trim();
-      let prevRules = "";
-      try {
-        prevRules = fs7.readFileSync(rulesDst, "utf8");
-      } catch {
-      }
-      const START = "<!-- prism:start -->";
-      const END = "<!-- prism:end -->";
-      let outRules = nextRules + "\n";
-      if (prevRules.trim() && !prevRules.trimStart().startsWith("# Global Prism")) {
-        const block = `${START}
-${nextRules}
-${END}`;
-        if (prevRules.includes(START) && prevRules.includes(END)) {
-          outRules = prevRules.replace(new RegExp(`${START}[\\s\\S]*?${END}`), block);
-        } else {
-          outRules = `${prevRules.trimEnd()}
-
-${block}
-`;
-        }
-      }
-      if (prevRules !== outRules) {
-        fs7.writeFileSync(rulesDst, outRules, "utf8");
-      }
-    }
-  } catch (e) {
-    log6("OMP auto-integration skipped:", e?.message || e);
-  }
+  ompBridge.syncPrismToOmp({ cfg: loadConfig(), pluginRoot, log: log6 });
 }
 ensureOmpIntegration(PLUGIN_ROOT);
 send({ ready: true, version: VERSION, pid: process.pid });

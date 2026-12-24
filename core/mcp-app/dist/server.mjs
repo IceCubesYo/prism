@@ -25418,7 +25418,7 @@ function launchWorkerRun(pluginRoot, opts = {}) {
 
 // server.mjs
 var HERE = path6.dirname(fileURLToPath(import.meta.url));
-var VERSION = "1.1.0";
+var VERSION = "1.2.0";
 var VAULT_ONLY = process.argv.includes("--vault-only");
 var AUTHOR = "icecubes";
 var log5 = (...a) => console.error("[ai-hub]", ...a);

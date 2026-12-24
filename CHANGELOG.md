@@ -2,7 +2,7 @@
 
 All notable changes to **Prism** are documented here.
 
-## Unreleased
+## 1.2.0
 
 ### Added
 - **Automatic project memory**: New OMP chats, `/clear`, and compacted sessions now start with the project's Vault notes and your enabled global notes already loaded. Compaction summaries are saved to `03-Sessions/` automatically, and the orchestrator is reminded once to save unsaved work before it finishes.

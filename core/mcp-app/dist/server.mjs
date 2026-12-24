@@ -24208,6 +24208,29 @@ function readJson2(file) {
     return null;
   }
 }
+function readOwnJson(file) {
+  let text;
+  try {
+    text = fs4.readFileSync(file, "utf8");
+  } catch (e) {
+    if (e?.code === "ENOENT") return null;
+    throw new Error(`Could not read ${file}: ${e?.message}`);
+  }
+  try {
+    const obj = JSON.parse(text.replace(/^\uFEFF/, ""));
+    if (obj && typeof obj === "object" && !Array.isArray(obj)) return obj;
+  } catch {
+  }
+  const kept = `${file}.broken-${Date.now()}`;
+  try {
+    fs4.renameSync(file, kept);
+  } catch (e) {
+    if (e?.code === "ENOENT") return readOwnJson(file);
+    throw e;
+  }
+  log4(`${file} is not valid JSON. Kept it as ${kept} and starting with defaults.`);
+  return null;
+}
 function writeJsonAtomic2(file, obj, mode) {
   fs4.mkdirSync(path4.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
@@ -24486,7 +24509,7 @@ function normalizeConfig(raw) {
 }
 function loadConfig() {
   const file = configPath();
-  const raw = readJson2(file);
+  const raw = readOwnJson(file);
   if (raw) {
     const cfg2 = normalizeConfig(raw);
     if (raw.v2_1_migrated && raw.v3_0_migrated && raw.v3_5_migrated && raw.v4_0_migrated && raw.v4_1_migrated && raw.v5_2_migrated) return cfg2;
@@ -24572,7 +24595,7 @@ function loadConfig() {
 function importScannedMcps(cfg) {
   const { found, secrets } = scanLocalMcps(cfg.mcps || {});
   cfg.mcps = { ...cfg.mcps || {}, ...found };
-  for (const [id, kv] of Object.entries(secrets)) for (const [k, v] of Object.entries(kv)) if (found[id]) setMcpSecret(id, k, v);
+  for (const [id, kv] of Object.entries(secrets)) for (const [k, v] of Object.entries(kv)) if (found[id] && !loadSecrets().tokens[mcpSecretKey(id, k)]) setMcpSecret(id, k, v);
   return Object.keys(found);
 }
 function saveConfig(cfg) {
@@ -24592,7 +24615,7 @@ function updateConfig(fn) {
   return r === void 0 ? next : r;
 }
 function loadSecrets() {
-  const s = readJson2(secretsPath());
+  const s = readOwnJson(secretsPath());
   const tokens = s && typeof s.tokens === "object" && s.tokens ? s.tokens : {};
   return { tokens: { ...tokens } };
 }
@@ -24631,7 +24654,12 @@ function mcpSecretEnvStatus(mcp, tokens = mcpSecretTokens()) {
   return out;
 }
 async function buildMcpStates(config2) {
-  const tokens = mcpSecretTokens();
+  let tokens = {};
+  try {
+    tokens = mcpSecretTokens();
+  } catch (e) {
+    log4(e?.message);
+  }
   const cache = readMcpCache();
   const entries = await Promise.all(Object.values(config2.mcps || {}).map(async (m) => {
     const c = cache[m.id];
@@ -25495,7 +25523,7 @@ function registerDirProject(dirHint) {
   let createdId = id;
   try {
     updateConfig((c) => {
-      const rec = registerProjectVault(c, { id, name, workspacePath: ws, setActive: false });
+      const rec = registerProjectVault(c, { id, workspacePath: ws, setActive: false });
       createdId = rec.id;
     });
   } catch (e) {

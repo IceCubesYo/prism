@@ -2,6 +2,17 @@
 
 All notable changes to **Prism** are documented here.
 
+## Unreleased
+
+### Added
+- **Automatic project memory**: New OMP chats, `/clear`, and compacted sessions now start with the project's Vault notes and your enabled global notes already loaded. Compaction summaries are saved to `03-Sessions/` automatically, and the orchestrator is reminded once to save unsaved work before it finishes.
+- **Live orchestrator routing**: The main OMP model receives your current Routing table and delegates matching work, while subagents only run their assigned slice.
+
+### Fixed
+- **Brainstorming, Automation, and Translation routes** now run on their own configured models through the `brainstormer`, `automator`, and `translator` agents.
+- **Prism in several windows and tabs**: The widget and shortcuts open Prism in the tab you are in instead of jumping to a Prism pane elsewhere, each Prism pane follows the project of its own tab, and menu actions only run in the window they came from.
+- **Project names containing dots** now resolve to the same project in the Swarm and the Vault.
+
 ## 1.1.0
 
 ### Added

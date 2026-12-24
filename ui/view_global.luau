@@ -24,9 +24,9 @@ local OMP_AGENTS: { [string]: string } = {
     art = "artist",
     ["3d"] = "modeler-3d",
     general = "task",
-    automation = "devops",
-    brainstorming = "architect",
-    translation = "sonic",
+    automation = "automator",
+    brainstorming = "brainstormer",
+    translation = "translator",
 }
 
 local function ompAgentFor(cid: string): string

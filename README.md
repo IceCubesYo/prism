@@ -31,7 +31,8 @@ Every feature is cleanly split between **per-project isolation** and **global wo
 
 ## Highlights
 
-- **Native OMP Subagent Routing** — Every route in **Prism → Routing** syncs directly into OMP's native subagents (`scout`, `reviewer`, `security-reviewer`, `task`, `sonic`, `debugger`, `architect`, `frontend`, `reverser`, `tester`, `researcher`, `designer`, `perf`, `devops`, `data`, `writer`, `artist`, `modeler-3d`) with model overrides, fallback chains, thinking levels, and per-agent MCPs.
+- **Native OMP Subagent Routing** — Every route in **Prism → Routing** syncs directly into OMP's native subagents (`scout`, `reviewer`, `security-reviewer`, `task`, `sonic`, `debugger`, `architect`, `frontend`, `reverser`, `tester`, `researcher`, `designer`, `perf`, `devops`, `data`, `writer`, `artist`, `modeler-3d`, `brainstormer`, `automator`, `translator`) with model overrides, fallback chains, thinking levels, and per-agent MCPs.
+- **Automatic Orchestration & Memory** — The model you select in OMP receives your live routing table and the project's Vault memory in every new chat and after compaction. Compaction summaries are saved to the Vault automatically.
 - **Live 3D Swarm Studio & Usage** — Streams both native OMP `task` subagents and headless worker runs live into the orbitable 3D network, Workspace, Table, Inspector, and Usage stats.
 - **Lean Direct Per-Project Vault & Link Graph** — Registers a lean 9-tool Vault MCP directly in OMP (under OMP's namespace cap) with backend-owned templates so project vaults hold only real project notes, decisions, sessions, and worker reports.
 - **Tern Disassembler Hub** — Built-in file and folder browser (`.exe`, `.dll`, `.i64`, `.idb`, `.bndb`, `.so`, `.elf`, `.wasm`), recent files, folder scanner, and synced engine controls for **IDA Pro**, **Ghidra**, **Binary Ninja**, and **Static** mode.

@@ -55,6 +55,8 @@ local lastHostDrainAt = 0
 local lastSummary: any = { activeRuns = 0, totalRuns = 0, noteCount = 0, projectName = "", routesCount = 22, mcpsCount = 0, notesCount = 0, recentNotes = {}, enabledProviders = {} }
 local lastAgents: { any } = {}
 local lastCwd = ""
+local lastPaneByTab: { [number]: number } = {}
+local hubProjects: { [number]: string } = {}
 
 local function normalizeSep(p: string): string
     local s = string.gsub(p, "\\", "/")
@@ -108,23 +110,69 @@ local function resolveProjectRoot(cwd: string?): string
     return norm
 end
 
-local function focusedCwd(cx: WindowCx): string
-    local fid = cx.session:focused()
-    local fallback = ""
-    for _, p in cx.session:panes() do
+local function isHubPane(p: any): boolean
+    return p.block == BLOCK_KIND or string.find(p.title or "", "^Prism") ~= nil or string.find(p.title or "", "^AI Hub") ~= nil
+end
 
-        if not string.find(p.title or "", "^Prism") and not string.find(p.title or "", "^AI Hub") then
-            if p.pane == fid and p.cwd and p.cwd ~= "" then
+local function activeTab(cx: WindowCx): number?
+    local fid = cx.session:focused()
+    return if fid then cx.session:tab_of(fid) else nil
+end
+
+local function tabCwd(panes: { PaneInfo }, tab: number?): string
+    if tab == nil then
+        return ""
+    end
+
+    local remembered = lastPaneByTab[tab]
+    local fallback = ""
+    for _, p in panes do
+        if p.tab == tab and not isHubPane(p) and p.cwd and p.cwd ~= "" then
+            if p.pane == remembered then
                 return p.cwd
             end
 
-            if fallback == "" and p.cwd and p.cwd ~= "" then
+            if fallback == "" then
                 fallback = p.cwd
             end
         end
     end
 
     return fallback
+end
+
+local function focusedCwd(cx: WindowCx): string
+    local fid = cx.session:focused()
+    local panes = cx.session:panes()
+    for _, p in panes do
+        if p.pane == fid and not isHubPane(p) and p.cwd and p.cwd ~= "" then
+            return p.cwd
+        end
+    end
+
+    return tabCwd(panes, activeTab(cx))
+end
+
+local function currentProject(cx: WindowCx): string
+    local proj = resolveProjectRoot(focusedCwd(cx))
+    return if proj ~= "" then proj else lastCwd
+end
+
+local function syncHubProjects(cx: WindowCx)
+    local panes = cx.session:panes()
+    for _, p in panes do
+        if isHubPane(p) and p.tab then
+            local pane = p.pane
+            local proj = resolveProjectRoot(tabCwd(panes, p.tab))
+            if proj ~= "" and proj ~= "general" and hubProjects[pane] ~= proj then
+                cx.hosts:send(nil, { action = "sync_project", pane = pane, project = proj }):next(function(res)
+                    if type(res) == "table" and res.ok then
+                        hubProjects[pane] = proj
+                    end
+                end)
+            end
+        end
+    end
 end
 
 local function collectKeybinds(cx: WindowCx): { any }
@@ -512,12 +560,26 @@ local function findOpenHubPane(cx: WindowCx): (number?, boolean)
     return nil, false
 end
 
-local function openNativeHub(cx: WindowCx, tab: string, how: How?, notePath: string?)
-    local rawCwd = focusedCwd(cx)
-    local proj = resolveProjectRoot(rawCwd)
+local function findHubForTab(cx: WindowCx, tab: number?): (number?, boolean)
+    local parkedId: number? = nil
+    for _, p in cx.session:panes() do
+        if isHubPane(p) then
+            if p.parked == true then
+                parkedId = parkedId or p.pane
+            elseif tab ~= nil and p.tab == tab then
+                return p.pane, false
+            end
+        end
+    end
+
+    return parkedId, parkedId ~= nil
+end
+
+local function openNativeHub(cx: WindowCx, tab: string, how: How?, notePath: string?, project: string?)
+    local proj = project or currentProject(cx)
     syncMetaToHost(cx)
 
-    local existing, isParked = findOpenHubPane(cx)
+    local existing, isParked = findHubForTab(cx, activeTab(cx))
     if existing and (how == nil or how == "beside") then
         if isParked then
             pcall(function() cx.layout:unpark(existing) end)
@@ -526,6 +588,7 @@ local function openNativeHub(cx: WindowCx, tab: string, how: How?, notePath: str
             cx.layout:focus(existing)
         end
 
+        hubProjects[existing] = nil
         cx.hosts:send(nil, { action = "navigate", pane = existing, tab = tab, project = proj, notePath = notePath or "" })
         return
     end
@@ -917,7 +980,10 @@ local function applyWinReqList(cx: WindowCx, items: any)
         local s = tonumber(item.seq) :: number
         if s > lastWinReqSeq then
             lastWinReqSeq = s
-            pcall(executeWinRequest, cx, item)
+            local source = tonumber(item.pane)
+            if source == nil or cx.session:pane(source) ~= nil then
+                pcall(executeWinRequest, cx, item)
+            end
         end
     end
 end
@@ -941,11 +1007,7 @@ tern.files.button({
     icon = "prism",
     run = function(files, cx)
         local root = tostring(files and files.root or "")
-        if root ~= "" then
-            lastCwd = resolveProjectRoot(root)
-        end
-
-        openNativeHub(cx, "swarm", "beside")
+        openNativeHub(cx, "swarm", "beside", nil, if root ~= "" then resolveProjectRoot(root) else nil)
     end,
 })
 
@@ -973,11 +1035,11 @@ local function pollWindow(cx: WindowCx?)
         if due then
             lastMetaSyncAt = now
             pcall(function()
-                local rawCwd = focusedCwd(cx)
-                local proj = resolveProjectRoot(rawCwd)
+                local proj = currentProject(cx)
                 if proj ~= lastCwd or hasHub or sidebarOpen then
                     lastCwd = proj
                     syncMetaToHost(cx)
+                    syncHubProjects(cx)
                     cx.hosts:send(nil, { action = "summary", project = proj }):next(function(data)
                         if type(data) == "table" then
                             lastSummary = data
@@ -1014,23 +1076,25 @@ tern.on("pane_created", function(_ev, cx)
     end
 end)
 
-tern.on("pane_closed", function(_ev, cx)
+tern.on("pane_closed", function(ev, cx)
+    hubProjects[ev.pane] = nil
     if findOpenHubPane(cx) ~= nil then
         lastMetaSyncAt = tern.now()
         syncMetaToHost(cx)
     end
 end)
 
-tern.on("focus", function(_ev, cx)
-    local rawCwd = focusedCwd(cx)
-    local proj = resolveProjectRoot(rawCwd)
+tern.on("focus", function(ev, cx)
+    local info = cx.session:pane(ev.pane)
+    if info and not isHubPane(info) then
+        lastPaneByTab[ev.tab] = ev.pane
+    end
+
+    syncHubProjects(cx)
+    local proj = currentProject(cx)
     if proj ~= lastCwd then
         lastCwd = proj
         syncMetaToHost(cx)
-        if proj ~= "" and proj ~= "general" and findOpenHubPane(cx) ~= nil then
-            cx.hosts:send(nil, { action = "sync_project", project = proj })
-        end
-
         cx.hosts:send(nil, { action = "summary", project = proj }):next(function(data)
             if type(data) == "table" then
                 lastSummary = data

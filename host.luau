@@ -35,7 +35,7 @@ type BlockState = {
 }
 
 local openBlocks: { [number]: BlockState } = {}
-local windowMeta: { keybinds: { any }, ternAgents: { any }, ternDisasm: { [string]: any }, paneMeta: any, paneMetaByPane: { [string]: any } } = { keybinds = {}, ternAgents = {}, ternDisasm = {}, paneMeta = nil, paneMetaByPane = {} }
+local windowMeta: { keybinds: { any }, ternAgents: { any }, ternAgentsByPane: { [string]: { any } }, ternDisasm: { [string]: any }, paneMeta: any, paneMetaByPane: { [string]: any } } = { keybinds = {}, ternAgents = {}, ternAgentsByPane = {}, ternDisasm = {}, paneMeta = nil, paneMetaByPane = {} }
 local hostSummary = { activeRuns = 0, totalRuns = 0, projectName = "", noteCount = 0 }
 local winReqSeq = (function(): number
     local ok, req = pcall(tern.kv.get, "win_req")
@@ -210,11 +210,12 @@ startRpc = function()
     end
 end
 
-local hostWinReqs: { { seq: number, action: string, payload: string } } = {}
+type WinReq = { seq: number, action: string, payload: string, pane: number? }
+local hostWinReqs: { WinReq } = {}
 
-local function emitWindowReq(action: string, payload: string)
+local function emitWindowReq(pane: number, action: string, payload: string)
     local okQ, prevQ = pcall(tern.kv.get, "win_req_q")
-    local queue: { { seq: number, action: string, payload: string } } = {}
+    local queue: { WinReq } = {}
     if okQ and type(prevQ) == "table" then
         for _, item in prevQ do
             if type(item) == "table" and tonumber(item.seq) then
@@ -223,7 +224,7 @@ local function emitWindowReq(action: string, payload: string)
                     winReqSeq = s
                 end
 
-                table.insert(queue, { seq = s, action = tostring(item.action or ""), payload = tostring(item.payload or "") })
+                table.insert(queue, { seq = s, action = tostring(item.action or ""), payload = tostring(item.payload or ""), pane = tonumber(item.pane) })
             end
         end
     end
@@ -237,7 +238,7 @@ local function emitWindowReq(action: string, payload: string)
     end
 
     winReqSeq += 1
-    local entry = { seq = winReqSeq, action = action, payload = payload }
+    local entry: WinReq = { seq = winReqSeq, action = action, payload = payload, pane = pane }
     table.insert(queue, entry)
     while #queue > 12 do
         table.remove(queue, 1)
@@ -500,7 +501,7 @@ tern.block.define("hub", {
             vaultSearchHits = bs.vaultSearchHits,
             routeTest = bs.routeTest,
             exportedConfigJson = bs.exportedConfigJson or "",
-            ternAgents = windowMeta.ternAgents,
+            ternAgents = windowMeta.ternAgentsByPane[tostring(bs.pane)] or windowMeta.ternAgents,
             ternDisasm = windowMeta.ternDisasm,
             fsBrowser = bs.fsBrowser,
             recentDisasm = loadRecentDisasm(),
@@ -634,7 +635,7 @@ tern.block.define("hub", {
             cx:toast("info", "Copied pane ID", "#" .. pidTxt)
         elseif k == "pane_cmd" then
             if v ~= "" then
-                emitWindowReq("pane_cmd", tostring(bs.pane) .. "|" .. v)
+                emitWindowReq(bs.pane, "pane_cmd", tostring(bs.pane) .. "|" .. v)
             end
         elseif k == "restart_rpc" then
             restartAttempts = 0
@@ -684,18 +685,20 @@ tern.block.define("hub", {
                     cx:toast("error", "File not found", v)
                 else
                     recordRecentDisasm(v)
-                    emitWindowReq(k, v)
+                    emitWindowReq(bs.pane, k, v)
                     bs.cx:render()
                 end
             end
         elseif k == "focus_pane" or k == "rebind_key" or k == "unbind_key" or k == "reset_key" or k == "open_tern_settings" then
-            emitWindowReq(k, v)
+            emitWindowReq(bs.pane, k, v)
         elseif k == "set_tern_disasm" then
-            emitWindowReq("set_tern_disasm", tostring(ev.ev or "") .. "|" .. v)
+            emitWindowReq(bs.pane, "set_tern_disasm", tostring(ev.ev or "") .. "|" .. v)
         end
     end,
     unmount = function(_bs: BlockState, cx: BlockCx)
         openBlocks[cx.pane] = nil
+        windowMeta.paneMetaByPane[tostring(cx.pane)] = nil
+        windowMeta.ternAgentsByPane[tostring(cx.pane)] = nil
         schedulePoll()
     end,
 })
@@ -762,7 +765,12 @@ tern.on("message", function(ev: HostMessage)
         if type(d.ternAgents) == "table" then windowMeta.ternAgents = d.ternAgents end
         if type(d.ternDisasm) == "table" then windowMeta.ternDisasm = d.ternDisasm end
         if type(d.paneMeta) == "table" then windowMeta.paneMeta = d.paneMeta end
-        if type(d.paneMetaByPane) == "table" then windowMeta.paneMetaByPane = d.paneMetaByPane end
+        if type(d.paneMetaByPane) == "table" then
+            for paneKey, meta in d.paneMetaByPane do
+                windowMeta.paneMetaByPane[paneKey] = meta
+                windowMeta.ternAgentsByPane[paneKey] = windowMeta.ternAgents
+            end
+        end
         for _, bs in openBlocks do
             bs.cx:render()
         end
@@ -770,16 +778,18 @@ tern.on("message", function(ev: HostMessage)
         return { ok = true }
     elseif d.action == "sync_project" then
         local proj = tostring(d.project or "")
-        if proj ~= "" and proj ~= "general" then
-            for _, bs in openBlocks do
-                if bs.project ~= proj then
-                    bs.project = proj
-                    bs.selectedRunId = ""
-                    bs.selectedNotePath = ""
-                    bs.vaultSearchHits = nil
-                    refreshBlock(bs, true)
-                end
-            end
+        local paneId = tonumber(d.pane)
+        local bs = if paneId then openBlocks[paneId] else nil
+        if not bs or proj == "" then
+            return { ok = false }
+        end
+
+        if bs.project ~= proj then
+            bs.project = proj
+            bs.selectedRunId = ""
+            bs.selectedNotePath = ""
+            bs.vaultSearchHits = nil
+            refreshBlock(bs, true)
         end
 
         return { ok = true }
@@ -808,7 +818,7 @@ tern.on("message", function(ev: HostMessage)
         return nil
     elseif d.action == "drain_win_reqs" then
         local afterSeq = tonumber(d.after) or 0
-        local outReqs: { { seq: number, action: string, payload: string } } = {}
+        local outReqs: { WinReq } = {}
         for _, item in hostWinReqs do
             if item.seq > afterSeq then
                 table.insert(outReqs, item)

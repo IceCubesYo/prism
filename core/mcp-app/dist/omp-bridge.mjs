@@ -89,13 +89,28 @@ export const SPECIALIST_SPECS = {
         spawns: [],
         summary: "3D modeling, shaders, and Blender MCP specialist.",
     },
+    automation: {
+        agent: "automator",
+        readOnly: false,
+        spawns: [],
+        summary: "Agent workflow, scripting, batch job, and integration specialist.",
+    },
+    brainstorming: {
+        agent: "brainstormer",
+        readOnly: true,
+        spawns: [],
+        summary: "Idea generation, naming, product concept, and alternatives specialist.",
+    },
+    translation: {
+        agent: "translator",
+        readOnly: false,
+        spawns: [],
+        summary: "Translation, localisation, and format conversion specialist.",
+    },
 };
 
 const EXTRA_CATEGORY_TO_AGENT = {
     general: "task",
-    automation: "devops",
-    brainstorming: "architect",
-    translation: "sonic",
 };
 
 const AGENT_TO_CATEGORY = {};
@@ -374,7 +389,7 @@ function patchOmpConfigYaml(configFile, { overrides, agentMcp, initEager }) {
 }
 
 export function syncPrismToOmp({ cfg, pluginRoot, log } = {}) {
-    const out = { mcpUpdated: false, rulesUpdated: false, skillUpdated: false, agentsWritten: 0, configSynced: false };
+    const out = { mcpUpdated: false, rulesUpdated: false, skillUpdated: false, extensionUpdated: false, agentsWritten: 0, configSynced: false };
     try {
         const agentDir = ompAgentDir();
         fs.mkdirSync(agentDir, { recursive: true });
@@ -412,6 +427,13 @@ export function syncPrismToOmp({ cfg, pluginRoot, log } = {}) {
             if (fs.existsSync(skillSrc)) {
                 const skillDst = path.join(agentDir, "skills", "prism", "SKILL.md");
                 out.skillUpdated = writeTextIfChanged(skillDst, fs.readFileSync(skillSrc, "utf8"));
+            }
+
+            const extensionSrc = path.join(pluginRoot, "core", "omp-extension", "prism.mjs");
+            if (fs.existsSync(extensionSrc)) {
+                const extensionDst = path.join(agentDir, "extensions", "prism.js");
+                const specifier = JSON.stringify(extensionSrc.replace(/\\/g, "/"));
+                out.extensionUpdated = writeTextIfChanged(extensionDst, `export { default } from ${specifier};\n`);
             }
 
             const rulesSrc = path.join(pluginRoot, "core", "rules", "AGENTS.md");
@@ -553,14 +575,15 @@ function normPath(p) {
     return s;
 }
 
-function slugify(name) {
-    return (
-        String(name || "general")
-            .trim()
-            .toLowerCase()
-            .replace(/[^a-z0-9._-]+/g, "-")
-            .replace(/^-+|-+$/g, "") || "general"
-    );
+export function slugifyProject(name) {
+    const slug = String(name ?? "")
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, "-")
+        .replace(/-{2,}/g, "-")
+        .replace(/^[-_]+|[-_]+$/g, "")
+        .slice(0, 48)
+        .replace(/[-_]+$/, "");
+    return slug || "general";
 }
 
 function resolveProjectForCwd(cfg, cwdPath) {
@@ -582,7 +605,7 @@ function resolveProjectForCwd(cfg, cwdPath) {
     if (best)
         return best.id;
 
-    return slugify(path.basename(path.resolve(cwdPath)));
+    return slugifyProject(path.basename(path.resolve(cwdPath)));
 }
 
 function readHeadChunk(file, bytes = 2048) {

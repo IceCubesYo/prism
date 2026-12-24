@@ -27,6 +27,9 @@ Prism automatically syncs your **Routing** table (`~/.ai-orchestrator/config.jso
   - `artist` — visual assets & art (`art` route)
   - `modeler-3d` — Blender / 3D modeling (`3d` route)
   - `sonic` — quick summaries & mechanical updates (`summarization` route)
+  - `brainstormer` — ideas, naming, product concepts (`brainstorming` route)
+  - `automator` — agent workflows, scripts, batch jobs (`automation` route)
+  - `translator` — translation & format conversion (`translation` route)
 - **When to delegate via `task`**:
   - Unfamiliar modules or reading > 2 files → fan out parallel `scout` subagents in one `tasks[]` batch.
   - Multi-file implementation, debugging, UI + backend changes, reversing, or review → dispatch the matching specialist agent(s) in parallel (`architect`, `debugger`, `frontend`, `reverser`, `tester`, `reviewer`, `task`).
@@ -37,7 +40,7 @@ Prism automatically syncs your **Routing** table (`~/.ai-orchestrator/config.jso
 Prism registers a lean 9-tool `prism` Vault MCP server exposed directly in OMP (`mcp__prism_vault_brief`, `mcp__prism_vault_search`, `mcp__prism_vault_read`, `mcp__prism_vault_write`, `mcp__prism_vault_patch`, `mcp__prism_vault_append`, `mcp__prism_vault_list`, `mcp__prism_vault_rename`, `mcp__prism_vault_delete`). Every workspace has its own isolated Markdown Vault at `~/.ai-orchestrator/vaults/<project-slug>/`. Templates live in the backend (`blank`, `note`, `session`, `worker-report`, `decision`, `contact`, `overview`, `active`) so project vaults stay completely clean with only real project docs.
 
 - **Always pass `--project "$PWD"`** (or `"project": "<cwd>"` in `-j`) on every `mcp__prism_vault_*` call so the exact project Vault is targeted even across multiple open Tern workspaces.
-- **Session start**: run `mcp__prism_vault_brief --project "$PWD"` ONCE at the start of any non-trivial task to load existing project notes and enabled global persistent notes.
+- **Session start**: Prism's OMP extension loads project memory and the live routing table automatically in new chats and after compaction. Run `mcp__prism_vault_brief --project "$PWD"` only if no "Prism memory" block is in context.
 - **Surgical reads**: use `mcp__prism_vault_search` first, then `mcp__prism_vault_read` with `--metadata-only`, `--heading`, or `--line-limit`.
 - **Persist real findings & decisions**: save investigation findings in `02-Notes/<topic>.md`, key decisions in `04-Decisions/<topic>.md`, session handoffs in `03-Sessions/YYYY-MM-DD-<slug>.md`, and concise active status (`< 60` lines) in `01-Active.md` using `mcp__prism_vault_write` (with `--template` + `--title`), `mcp__prism_vault_patch`, or `mcp__prism_vault_append`.
 - **Global preferences** belong in Prism's **Notes** tab (`Alt+Shift+N`), never inside a single project's Vault.

@@ -46,11 +46,33 @@ function loadConfig() {
     }
 }
 
+// The project a folder belongs to, by the same rules as registerDirProject in the MCP server, so that a chat
+// reads the Vault its tools write to. Returns "" where no project is meant, such as the home folder.
+function projectRoot(cwd) {
+    const start = path.resolve(expandHome(cwd));
+    const home = path.resolve(os.homedir()).toLowerCase();
+    const plugin = path.resolve(import.meta.dirname, "..", "..").toLowerCase();
+    const folder = start.toLowerCase();
+    if (folder === home || folder === path.parse(folder).root || folder === plugin || folder.startsWith(plugin + path.sep) || folder.includes("\\system32"))
+        return "";
+
+    let dir = start;
+    for (let i = 0; i < 10 && dir.toLowerCase() !== home; i++) {
+        if (fs.existsSync(path.join(dir, ".git")))
+            return dir;
+
+        dir = path.dirname(dir);
+    }
+
+    return start;
+}
+
 export function resolveVault(cfg, cwd) {
     const projects = cfg.vault?.projects || {};
-    const wanted = normalizePath(cwd);
-    const match = Object.entries(projects).find(([, project]) => project?.workspacePath && normalizePath(project.workspacePath) === wanted);
-    const id = match ? match[0] : slugifyProject(path.basename(path.resolve(cwd)));
+    const dir = projectRoot(cwd);
+    const wanted = dir && normalizePath(dir);
+    const match = wanted && Object.entries(projects).find(([, project]) => project?.workspacePath && normalizePath(project.workspacePath) === wanted);
+    const id = match ? match[0] : dir ? slugifyProject(path.basename(dir)) : "general";
     const custom = expandHome(projects[id]?.path);
     const root = expandHome(cfg.vault?.rootPath) || process.env.AI_ORCHESTRATOR_VAULTS_ROOT || path.join(stateDir(), "vaults");
     return { id, dir: custom ? path.resolve(custom) : path.join(path.resolve(root), id) };
@@ -146,6 +168,7 @@ export default function prismExtension(pi) {
 
     let loadedFor = "";
     let pendingFor = "";
+    let owed = null;
     let unsaved = false;
 
     const isMain = (ctx) => ctx.agent?.kind === "main";
@@ -157,6 +180,7 @@ export default function prismExtension(pi) {
     const reset = () => {
         loadedFor = "";
         pendingFor = "";
+        owed = null;
         unsaved = false;
     };
 
@@ -173,10 +197,28 @@ export default function prismExtension(pi) {
     });
 
     pi.on("turn_start", () => {
-        if (pendingFor)
+        if (pendingFor) {
             loadedFor = pendingFor;
+            owed = null;
+        }
 
         pendingFor = "";
+    });
+
+    // After a compaction, adds the memory to each request at the place the chat had reached then. It must not move:
+    // everything after it would lose the prompt cache.
+    pi.on("context", (event, ctx) => {
+        if (!owed || !isMain(ctx))
+            return undefined;
+
+        if (event.messages.some((message) => message.customType === owed.customType && message.content === owed.content))
+            return undefined;
+
+        let place = event.messages.findLastIndex((message) => message.timestamp <= owed.timestamp) + 1;
+        while (event.messages[place]?.role === "toolResult")
+            place++;
+
+        return { messages: event.messages.toSpliced(place, 0, { ...owed }) };
     });
 
     pi.on("session.compacting", (_event, ctx) => {
@@ -193,9 +235,12 @@ export default function prismExtension(pi) {
         try {
             saveCompaction(loadConfig(), ctx.cwd, ctx.sessionManager.getSessionId(), event.compactionEntry?.summary);
         } finally {
-            pi.sendMessage(buildMessage(ctx.cwd), { deliverAs: "steer" });
-            loadedFor = ctx.cwd;
-            pendingFor = "";
+            // With pendingFor set, the prompt that is about to go out already carries the memory. Otherwise the
+            // context handler adds it. Sending it here would make the model answer again if it was done.
+            if (!pendingFor) {
+                owed = { role: "custom", ...buildMessage(ctx.cwd), timestamp: Date.now() };
+                loadedFor = ctx.cwd;
+            }
         }
     });
 

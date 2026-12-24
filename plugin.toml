@@ -1,7 +1,7 @@
 schema = 1
 id = "prism"
 name = "Prism"
-version = "1.2.0"
+version = "0.2.1"
 description = "Native Tern Multi-AI Orchestrator"
 icon = "prism"
 service = "host.luau"

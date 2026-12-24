@@ -1189,7 +1189,7 @@ tern.chrome.widget("hub", {
             table.insert(card, {
                 id = "settings",
                 label = "Prism",
-                text = "v1.2.0",
+                text = "v0.2.1",
                 tone = "muted",
                 actions = {
                     { id = "settings", label = "Settings" },
@@ -1297,7 +1297,7 @@ end)
 
 tern.carly.context(function(_cx)
     return string.format(
-        "Prism v1.2.0 active (OMP-linked providers + Tern Disassembler): project=%s (%d vault docs, %d active agents, %d global routes). Use plugins['prism'].open(tab) to open native Prism.",
+        "Prism v0.2.1 active (OMP-linked providers + Tern Disassembler): project=%s (%d vault docs, %d active agents, %d global routes). Use plugins['prism'].open(tab) to open native Prism.",
         tostring(lastSummary.projectName or "general"),
         tonumber(lastSummary.noteCount) or 0,
         tonumber(lastSummary.activeRuns) or 0,

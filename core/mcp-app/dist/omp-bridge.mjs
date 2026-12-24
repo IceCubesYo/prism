@@ -186,12 +186,7 @@ function writeTextIfChanged(file, text) {
     return true;
 }
 
-function mapProvider(p) {
-    const s = String(p || "").trim();
-    return s === "claude" ? "anthropic" : s;
-}
-
-function routeSelector(routeObj, ompDefaults = {}) {
+function routeSelector(routeObj, ompDefaults, mapProvider) {
     if (!routeObj || !routeObj.provider)
         return "";
 
@@ -388,7 +383,7 @@ function patchOmpConfigYaml(configFile, { overrides, agentMcp, initEager }) {
     return writeTextIfChanged(configFile, outLines.join("\n") + "\n");
 }
 
-export function syncPrismToOmp({ cfg, pluginRoot, log } = {}) {
+export function syncPrismToOmp({ cfg, pluginRoot, log, mapProvider = (p) => p } = {}) {
     const out = { mcpUpdated: false, rulesUpdated: false, skillUpdated: false, extensionUpdated: false, agentsWritten: 0, configSynced: false };
     try {
         const agentDir = ompAgentDir();
@@ -477,7 +472,7 @@ export function syncPrismToOmp({ cfg, pluginRoot, log } = {}) {
             if (!cat)
                 continue;
 
-            const sel = routeSelector(cat.primary, defaults);
+            const sel = routeSelector(cat.primary, defaults, mapProvider);
             if (sel)
                 overrides[agName] = sel;
         }
@@ -489,8 +484,8 @@ export function syncPrismToOmp({ cfg, pluginRoot, log } = {}) {
             const spec = SPECIALIST_SPECS[catId];
             const agName = spec ? spec.agent : agentNameForCategory(catId);
             const models = [];
-            const pSel = routeSelector(cat.primary, defaults);
-            const fSel = routeSelector(cat.fallback, defaults);
+            const pSel = routeSelector(cat.primary, defaults, mapProvider);
+            const fSel = routeSelector(cat.fallback, defaults, mapProvider);
             if (pSel)
                 models.push(pSel);
 

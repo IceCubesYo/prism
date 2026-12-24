@@ -2,6 +2,16 @@
 
 All notable changes to **Prism** are documented here.
 
+## 0.2.1
+
+Prism is still in early development, so version numbers now start with 0. This release is newer than 1.2.0. To update, run `tern plugin install https://github.com/IceCubesYo/prism --force`.
+
+### Changed
+- **You choose every model**: Prism no longer ships with AI models picked for each route or provider. Routes start as "No model chosen" until you pick one in **Prism → Routing**, the route editor opens with nothing preselected, and providers are listed alphabetically. Routes you already saved are kept, except the broken short names below.
+
+### Fixed
+- **"Model not found" on default routes**: Older versions saved short names such as `sonnet`, `opus` and `flash` that OMP does not recognise. Prism now clears those routes so you can pick a model in **Prism → Routing**, and writes OMP's own provider names when it syncs.
+
 ## 1.2.0
 
 ### Added

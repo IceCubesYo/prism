@@ -86,35 +86,6 @@ function U.sortedKeys(t: any): { string }
     return out
 end
 
-local PROV_RANK: { [string]: number } = {
-    anthropic = 1,
-    ["openai-codex"] = 2,
-    openai = 3,
-    ["google-ai-ultra"] = 4,
-    google = 5,
-    ["antigravity-cli"] = 6,
-    openrouter = 7,
-    xai = 8,
-    deepseek = 9,
-    groq = 10,
-    mistral = 11,
-    moonshot = 12,
-    ["github-copilot"] = 13,
-    stencil = 14,
-    custom = 99,
-}
-
-function U.sortedProviderKeys(provs: any): { string }
-    local keys = U.sortedKeys(provs)
-    table.sort(keys, function(a, b)
-        local ra = PROV_RANK[a] or 50
-        local rb = PROV_RANK[b] or 50
-        if ra ~= rb then return ra < rb end
-        return a < b
-    end)
-    return keys
-end
-
 function U.trim(s: string?): string
     if not s then
         return ""
@@ -186,13 +157,13 @@ function U.readyAccounts(snap: any): { { provider: string, profile: string, labe
         return out
     end
 
-    for _, pid in U.sortedProviderKeys(provs) do
+    for _, pid in U.sortedKeys(provs) do
         local p = provs[pid]
         if type(p) == "table" and p.enabled and type(p.profiles) == "table" then
             for _, pr in p.profiles do
                 if pr.ready then
                     local models = if type(pr.models) == "table" and #pr.models > 0 then pr.models else {}
-                    local def = tostring(pr.defaultModel or (models[1] and models[1].id) or (p.suggestedModels and p.suggestedModels[1]) or "")
+                    local def = tostring(pr.defaultModel or "")
                     local disp = tostring(pr.label or p.displayName or pid)
                     local lbl = disp .. " (" .. tostring(#models) .. ")"
                     table.insert(out, {
@@ -230,14 +201,7 @@ function U.modelsFor(snap: any, provider: string, profile: string?): { any }
         end
     end
 
-    local out = {}
-    if type(p.suggestedModels) == "table" then
-        for _, id in p.suggestedModels do
-            table.insert(out, { id = tostring(id), name = tostring(id) })
-        end
-    end
-
-    return out
+    return {}
 end
 
 function U.switchEl(key: string, on: boolean, onClick: (PaneUI, PaneEvent) -> ()): dom.VNode

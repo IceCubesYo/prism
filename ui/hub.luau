@@ -581,13 +581,6 @@ renderFull = function(ui: PaneUI)
                     st.setDraft("rt:fp", "")
                     st.setDraft("rt:fprof", "")
                     st.setDraft("rt:fm", "")
-                    local ready = U.readyAccounts(snap)
-                    if ready[1] then
-                        st.setDraft("rt:pp", ready[1].provider)
-                        st.setDraft("rt:pprof", ready[1].profile)
-                        st.setDraft("rt:pm", ready[1].defaultModel)
-                    end
-
                     actions.openModal(u, "route-edit")
                 end,
             },
@@ -716,7 +709,7 @@ renderFull = function(ui: PaneUI)
                 }),
                 h("nav", "hub-nav", { class = "hub-nav" }, navKids),
                 h("div", "hub-rf", { class = "hub-rail-foot" }, {
-                    h("span", "hub-vr", { class = "mono", text = "v1.2.0" }),
+                    h("span", "hub-vr", { class = "mono", text = "v0.2.1" }),
                 }),
             }),
             h("div", "hub-main", { class = "hub-main" }, {

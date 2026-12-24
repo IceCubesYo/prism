@@ -1,9 +1,9 @@
 ---
 name: prism
-description: Prism — Native Tern Multi-AI Orchestrator synced directly with OMP's native subagents (`task`), lean 9-tool Per-Project Vault MCP (`mcp__prism_vault_*`), Tern Disassembler, 3D Swarm Studio, and Tern Keybinds (v1.2.0).
+description: Prism — Native Tern Multi-AI Orchestrator synced directly with OMP's native subagents (`task`), lean 9-tool Per-Project Vault MCP (`mcp__prism_vault_*`), Tern Disassembler, 3D Swarm Studio, and Tern Keybinds (v0.2.1).
 ---
 
-# Prism for Tern (v1.2.0)
+# Prism for Tern (v0.2.1)
 
 Prism integrates directly with OMP's native subagent engine and exposes lean native Vault tools right inside Tern — zero browser links, zero open ports, zero manual bash wrappers needed.
 

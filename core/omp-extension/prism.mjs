@@ -108,10 +108,11 @@ export function buildMemory(cfg, cwd) {
 export function buildRouting(cfg) {
     const rows = [];
     for (const [id, category] of Object.entries(cfg.categories || {})) {
-        if (id === "general" || !category?.primary?.provider)
+        if (id === "general" || !category)
             continue;
 
-        const model = category.primary.model || cfg.ompDefaults?.[category.primary.provider] || "provider default";
+        const primary = category.primary;
+        const model = primary?.provider ? primary.model || cfg.ompDefaults?.[primary.provider] || "provider default" : "no model chosen by the user";
         rows.push(`- \`${agentNameForCategory(id)}\`: ${category.description || category.label || id} (${model})`);
     }
 

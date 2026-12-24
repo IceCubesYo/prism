@@ -23826,7 +23826,7 @@ function buildOmpSnapshot(config2, { fresh = false } = {}) {
     const pMeta = auth.providerMeta && auth.providerMeta[pid] || {};
     const primaryAcct = accts[0] || null;
     const credType = primaryAcct?.credentialType || "oauth";
-    const pickedDefault = defaults[pid] || (pid === "anthropic" && provModels.some((m) => m.id === "claude-mythos-5-2") ? "claude-mythos-5-2" : "") || (pid === "anthropic" && provModels.some((m) => m.id === "claude-opus-5-5") ? "claude-opus-5-5" : "") || provModels[0]?.id || "";
+    const pickedDefault = defaults[pid] || "";
     const displayName = prettyProviderName(pid);
     const statusParts = [];
     if (primaryAcct?.email)
@@ -24220,8 +24220,7 @@ function writeJsonAtomic2(file, obj, mode) {
     }
   }
 }
-var route = (provider, model, profile = "") => ({ provider, profile, model });
-var LEGACY_GEMINI_DEFAULT = { name: "default", label: "Gemini (Default)", authType: "subscription", configDir: null, defaultModel: "gemini-2.5-pro", baseUrl: null };
+var LEGACY_GEMINI_DEFAULT = { name: "default", label: "Gemini (Default)", authType: "subscription", configDir: null, defaultModel: "", baseUrl: null };
 var defaultKey = (id) => DEFAULT_PROFILES[id].name;
 var ALL2 = ["claude", "openai", "gemini", "custom"];
 var CATEGORY_GROUPS = ["engineering", "analysis", "research", "creative", "automation", "custom"];
@@ -24244,43 +24243,39 @@ function normalizeSettings(s, base = DEFAULT_SETTINGS) {
   };
 }
 var DEFAULT_PROFILES = {
-  claude: { name: "default", label: "Claude Subscription (Default)", authType: "subscription", configDir: null, defaultModel: "sonnet", baseUrl: null },
-  openai: { name: "default", label: "ChatGPT / Codex (Default)", authType: "subscription", configDir: null, defaultModel: "gpt-5.4", baseUrl: null },
-  gemini: { name: "current", label: "Antigravity AI", authType: "antigravity", configDir: null, defaultModel: "flash", baseUrl: null },
-  custom: { name: "default", label: "OpenRouter / Custom API", authType: "api_key", configDir: null, defaultModel: "openai/gpt-4o", baseUrl: "https://openrouter.ai/api/v1" }
+  claude: { name: "default", label: "Claude Subscription (Default)", authType: "subscription", configDir: null, defaultModel: "", baseUrl: null },
+  openai: { name: "default", label: "ChatGPT / Codex (Default)", authType: "subscription", configDir: null, defaultModel: "", baseUrl: null },
+  gemini: { name: "current", label: "Antigravity AI", authType: "antigravity", configDir: null, defaultModel: "", baseUrl: null },
+  custom: { name: "default", label: "OpenRouter / Custom API", authType: "api_key", configDir: null, defaultModel: "", baseUrl: "https://openrouter.ai/api/v1" }
 };
-var C = (m) => route("claude", m);
-var O = (m) => route("openai", m);
-var G = (m) => route("gemini", m, "current");
 var BUILTIN_ROWS = [
-  ["coding", "engineering", "Coding & Implementation", "Implementing features, refactoring, writing scripts", C("sonnet"), O("gpt-5.6-luna"), "balanced", "Write minimal, correct, idiomatic code that matches the surrounding style. Read neighbouring files first, avoid unrelated changes, and verify by running tests or the build."],
-  ["debugging", "engineering", "Debugging & Root Cause", "Reproducing bugs, reading stack traces, finding the root cause", C("opus"), O("gpt-6-luna"), "deep", "Reproduce first, then isolate the root cause with evidence (logs, traces, bisecting). Fix the cause not the symptom, and explain why the bug happened."],
-  ["architecture", "engineering", "Architecture & System Design", "System design, trade-offs, module boundaries, migrations", C("claude-fable-5-2"), G("Gemini Neon (XHigh)"), "deep", "Lay out options with explicit trade-offs, constraints and failure modes. Recommend one design, keep it as simple as the requirements allow, and note migration steps."],
-  ["frontend", "engineering", "Frontend & UI/UX", "UI components, CSS, accessibility, responsive layouts", C("sonnet"), G("pro"), "balanced", "Build accessible, responsive UI that follows the existing design system. Keep state simple, avoid layout shift, and check keyboard and contrast behaviour."],
-  ["testing", "engineering", "Testing & QA", "Unit/integration tests, fixtures, coverage, test failures", C("sonnet"), O("gpt-5.6-luna"), "balanced", "Write deterministic, focused tests covering happy path, edge cases and regressions. Match the existing test framework and never weaken assertions to make tests pass."],
-  ["devops", "engineering", "DevOps, Shell & Infra", "CI/CD, Docker, shell scripts, deployment, infrastructure", C("sonnet"), O("gpt-5.6-luna"), "balanced", "Prefer idempotent, least-privilege, reproducible setups. Quote shell variables, never hardcode secrets or user paths, and explain destructive commands before running them."],
-  ["review", "analysis", "Code Review & Audit", "Reviewing diffs and pull requests, quality audits", C("opus"), O("codex-auto-review"), "deep", "Review for correctness, security, edge cases and maintainability. Report findings by severity with file:line references and concrete fixes; skip pure style nits."],
-  ["security", "analysis", "Security & Reverse Engineering", "Vulnerability analysis, threat modelling, reverse engineering", C("claude-fable-5-2"), O("gpt-6-luna"), "deep", "Work only on authorised targets. Identify vulnerabilities with impact and exploitability, propose mitigations, and never include live credentials in output."],
-  ["data", "analysis", "Data, SQL & Math", "SQL queries, data analysis, statistics, mathematical reasoning", O("gpt-6-luna"), C("opus"), "deep", "Show the reasoning step by step, state assumptions, and sanity-check results. Prefer set-based SQL, mention index and null pitfalls, and give exact numbers."],
-  ["performance", "analysis", "Performance & Optimization", "Profiling, latency, memory, algorithmic complexity", C("opus"), O("gpt-6-luna"), "deep", "Measure before optimising. Identify the bottleneck with data, estimate the gain, change one thing at a time, and re-measure to confirm the improvement."],
-  ["reading", "research", "Reading & Codebase Mapping", "Reading large files, mapping a codebase, locating code", G("flash"), C("haiku"), "fast", "Read broadly and report concisely: key files, entry points, data flow and open questions. Quote paths and line numbers; do not modify anything."],
-  ["research", "research", "Deep Research & Synthesis", "Multi-source research, comparisons, literature and docs", G("pro"), C("sonnet"), "balanced", "Gather multiple sources, compare them, and separate facts from speculation. Cite sources, flag uncertainty, and finish with a clear synthesis."],
-  ["summarization", "research", "Quick Summaries & Triage", "Summaries, TL;DRs, log and ticket triage", G("flash_lite"), C("haiku"), "fast", "Summarise in a few tight bullets: what happened, what matters, what to do next. No filler and no new facts."],
-  ["art", "creative", "Art & Image Generation", "Image generation, concept art, icons, visual assets", G("image-generator"), O("gpt-image-1"), "balanced", "Produce the requested image or asset with a precise prompt: subject, style, composition, lighting and aspect ratio. Save outputs to a clearly named file."],
-  ["design", "creative", "Visual Design & Diagrams", "Visual design, mockups, diagrams, SVG, branding", G("pro"), C("sonnet"), "balanced", "Deliver clean, consistent visual design with a clear hierarchy. Prefer text-based diagrams (Mermaid/SVG) that can live in the repo."],
-  ["writing", "creative", "Writing, Docs & READMEs", "Documentation, READMEs, prose, notes and explanations", C("sonnet"), O("gpt-5.6-luna"), "balanced", "Write clear, structured, accurate documentation for the intended reader. Lead with the point, use concrete examples, and keep the tone plain."],
-  ["brainstorming", "creative", "Brainstorming & Ideation", "Idea generation, naming, product concepts, alternatives", G("pro"), C("sonnet"), "balanced", "Generate a diverse set of distinct ideas first, then group and rank the best few with a one-line rationale each."],
-  ["automation", "automation", "Agents, Workflows & Scripts", "Agent workflows, scripting, batch jobs, integrations", C("sonnet"), O("gpt-5.6-luna"), "balanced", "Build robust, resumable automation: validate inputs, handle failures and retries, log progress, and keep each step idempotent."],
-  ["translation", "automation", "Translation & Formatting", "Translation, localisation, format conversion, cleanup", G("flash_lite"), C("haiku"), "fast", "Preserve meaning, tone and structure exactly. Keep code, identifiers and placeholders untouched and output only the converted result."],
-  ["reversing", "analysis", "Reverse Engineering", "Tern Disassembler (IDA Pro / Ghidra / Binary Ninja / Static), decompilation, xrefs, structs & binary analysis", C("claude-mythos-5-2"), null, "deep", "Use Tern Disassembler and OMP's built-in binary-analysis tools (read analysis selectors + eval dsm namespace backed by IDA Pro / Ghidra / Binary Ninja / Static) to verify addresses, pseudocode, xrefs, and struct layouts directly. Record verified offsets and findings in the Vault."],
-  ["3d", "creative", "3D Modeling & Blender", "Blender scenes, meshes, materials, shaders, spatial assets", C("sonnet"), G("pro"), "balanced", "Use attached 3D/Blender MCP tools to inspect scene hierarchy before mutating geometry or materials."],
-  ["general", "automation", "General / Fallback", "Default fallback for any other task", C("haiku"), G("flash"), "fast", "Answer directly and concisely. If the task clearly belongs to a specialised area, say so and proceed with best effort."]
+  ["coding", "engineering", "Coding & Implementation", "Implementing features, refactoring, writing scripts", "balanced", "Write minimal, correct, idiomatic code that matches the surrounding style. Read neighbouring files first, avoid unrelated changes, and verify by running tests or the build."],
+  ["debugging", "engineering", "Debugging & Root Cause", "Reproducing bugs, reading stack traces, finding the root cause", "deep", "Reproduce first, then isolate the root cause with evidence (logs, traces, bisecting). Fix the cause not the symptom, and explain why the bug happened."],
+  ["architecture", "engineering", "Architecture & System Design", "System design, trade-offs, module boundaries, migrations", "deep", "Lay out options with explicit trade-offs, constraints and failure modes. Recommend one design, keep it as simple as the requirements allow, and note migration steps."],
+  ["frontend", "engineering", "Frontend & UI/UX", "UI components, CSS, accessibility, responsive layouts", "balanced", "Build accessible, responsive UI that follows the existing design system. Keep state simple, avoid layout shift, and check keyboard and contrast behaviour."],
+  ["testing", "engineering", "Testing & QA", "Unit/integration tests, fixtures, coverage, test failures", "balanced", "Write deterministic, focused tests covering happy path, edge cases and regressions. Match the existing test framework and never weaken assertions to make tests pass."],
+  ["devops", "engineering", "DevOps, Shell & Infra", "CI/CD, Docker, shell scripts, deployment, infrastructure", "balanced", "Prefer idempotent, least-privilege, reproducible setups. Quote shell variables, never hardcode secrets or user paths, and explain destructive commands before running them."],
+  ["review", "analysis", "Code Review & Audit", "Reviewing diffs and pull requests, quality audits", "deep", "Review for correctness, security, edge cases and maintainability. Report findings by severity with file:line references and concrete fixes; skip pure style nits."],
+  ["security", "analysis", "Security & Reverse Engineering", "Vulnerability analysis, threat modelling, reverse engineering", "deep", "Work only on authorised targets. Identify vulnerabilities with impact and exploitability, propose mitigations, and never include live credentials in output."],
+  ["data", "analysis", "Data, SQL & Math", "SQL queries, data analysis, statistics, mathematical reasoning", "deep", "Show the reasoning step by step, state assumptions, and sanity-check results. Prefer set-based SQL, mention index and null pitfalls, and give exact numbers."],
+  ["performance", "analysis", "Performance & Optimization", "Profiling, latency, memory, algorithmic complexity", "deep", "Measure before optimising. Identify the bottleneck with data, estimate the gain, change one thing at a time, and re-measure to confirm the improvement."],
+  ["reading", "research", "Reading & Codebase Mapping", "Reading large files, mapping a codebase, locating code", "fast", "Read broadly and report concisely: key files, entry points, data flow and open questions. Quote paths and line numbers; do not modify anything."],
+  ["research", "research", "Deep Research & Synthesis", "Multi-source research, comparisons, literature and docs", "balanced", "Gather multiple sources, compare them, and separate facts from speculation. Cite sources, flag uncertainty, and finish with a clear synthesis."],
+  ["summarization", "research", "Quick Summaries & Triage", "Summaries, TL;DRs, log and ticket triage", "fast", "Summarise in a few tight bullets: what happened, what matters, what to do next. No filler and no new facts."],
+  ["art", "creative", "Art & Image Generation", "Image generation, concept art, icons, visual assets", "balanced", "Produce the requested image or asset with a precise prompt: subject, style, composition, lighting and aspect ratio. Save outputs to a clearly named file."],
+  ["design", "creative", "Visual Design & Diagrams", "Visual design, mockups, diagrams, SVG, branding", "balanced", "Deliver clean, consistent visual design with a clear hierarchy. Prefer text-based diagrams (Mermaid/SVG) that can live in the repo."],
+  ["writing", "creative", "Writing, Docs & READMEs", "Documentation, READMEs, prose, notes and explanations", "balanced", "Write clear, structured, accurate documentation for the intended reader. Lead with the point, use concrete examples, and keep the tone plain."],
+  ["brainstorming", "creative", "Brainstorming & Ideation", "Idea generation, naming, product concepts, alternatives", "balanced", "Generate a diverse set of distinct ideas first, then group and rank the best few with a one-line rationale each."],
+  ["automation", "automation", "Agents, Workflows & Scripts", "Agent workflows, scripting, batch jobs, integrations", "balanced", "Build robust, resumable automation: validate inputs, handle failures and retries, log progress, and keep each step idempotent."],
+  ["translation", "automation", "Translation & Formatting", "Translation, localisation, format conversion, cleanup", "fast", "Preserve meaning, tone and structure exactly. Keep code, identifiers and placeholders untouched and output only the converted result."],
+  ["reversing", "analysis", "Reverse Engineering", "Tern Disassembler (IDA Pro / Ghidra / Binary Ninja / Static), decompilation, xrefs, structs & binary analysis", "deep", "Use Tern Disassembler and OMP's built-in binary-analysis tools (read analysis selectors + eval dsm namespace backed by IDA Pro / Ghidra / Binary Ninja / Static) to verify addresses, pseudocode, xrefs, and struct layouts directly. Record verified offsets and findings in the Vault."],
+  ["3d", "creative", "3D Modeling & Blender", "Blender scenes, meshes, materials, shaders, spatial assets", "balanced", "Use attached 3D/Blender MCP tools to inspect scene hierarchy before mutating geometry or materials."],
+  ["general", "automation", "General / Fallback", "Default fallback for any other task", "fast", "Answer directly and concisely. If the task clearly belongs to a specialised area, say so and proceed with best effort."]
 ];
 function builtinCategories() {
   const out = {};
-  for (const [id, group, label, description, primary, fallback, effort, systemHint] of BUILTIN_ROWS) {
-    const allowed = [...new Set([primary.provider, fallback?.provider, ...ALL2].filter(Boolean))];
-    out[id] = { label, group, description, primary, fallback, allowedProviders: allowed, effort, systemHint, builtin: true };
+  for (const [id, group, label, description, effort, systemHint] of BUILTIN_ROWS) {
+    out[id] = { label, group, description, primary: null, fallback: null, allowedProviders: [...ALL2], effort, systemHint, builtin: true };
   }
   return out;
 }
@@ -24293,8 +24288,12 @@ function defaultConfig() {
   return { version: 5.2, v2_1_migrated: true, v3_0_migrated: true, v3_5_migrated: true, v4_0_migrated: true, v4_1_migrated: true, v5_2_migrated: true, vault: { rootPath: "", activeProject: "general", projects: {} }, settings: { ...DEFAULT_SETTINGS }, ompDefaults: {}, providers, categories: builtinCategories(), mcps: {}, notes: [] };
 }
 var str2 = (v, d = "") => typeof v === "string" ? v : d;
+var SHORT_MODEL_PROVIDERS = /* @__PURE__ */ new Set(["claude", "anthropic", "gemini", "google", "antigravity-cli"]);
+var SHORT_MODELS = /* @__PURE__ */ new Set(["sonnet", "opus", "haiku", "pro", "flash", "flash_lite", "image-generator", "Gemini Neon (XHigh)"]);
+var isShortRoute = (r) => !!r && SHORT_MODEL_PROVIDERS.has(r.provider) && SHORT_MODELS.has(r.model);
+var hasShortRoutes = (cfg) => Object.values(cfg.categories || {}).some((c) => isShortRoute(c?.primary) || isShortRoute(c?.fallback));
 function normRoute(r, fallbackRoute) {
-  if (r === null) return null;
+  if (r === null || isShortRoute(r)) return null;
   if (!r || typeof r !== "object" || typeof r.provider !== "string" || !OMP_PROVIDER_RE.test(r.provider)) return fallbackRoute ?? null;
   return { provider: r.provider, profile: str2(r.profile), model: str2(r.model) };
 }
@@ -24447,7 +24446,7 @@ function normalizeConfig(raw) {
         label: str2(p.label) || (k === defaultKey(id) ? def.label : k === "default" ? LEGACY_GEMINI_DEFAULT.label : k),
         authType: id === "custom" ? "api_key" : authType,
         configDir: k === "default" || authType === "antigravity" ? null : typeof p.configDir === "string" && p.configDir ? p.configDir : null,
-        defaultModel: str2(p.defaultModel) || (id === "gemini" ? authType === "antigravity" ? "flash" : "gemini-2.5-pro" : def.defaultModel),
+        defaultModel: str2(p.defaultModel),
         baseUrl: typeof p.baseUrl === "string" && p.baseUrl ? p.baseUrl : null,
         ...p.lastTest && typeof p.lastTest === "object" ? { lastTest: { ok: !!p.lastTest.ok, message: str2(p.lastTest.message), at: str2(p.lastTest.at) } } : {}
       };
@@ -24464,8 +24463,8 @@ function normalizeConfig(raw) {
   for (const [id, c] of Object.entries({ ...base.categories, ...srcCats })) {
     if (!CATEGORY_RE.test(id) || !c || typeof c !== "object") continue;
     const b = base.categories[id];
-    const primary = normRoute(c.primary, b?.primary);
-    if (!primary) continue;
+    const primary = normRoute(c.primary, null);
+    if (!primary && !b && c.primary !== null && !isShortRoute(c.primary)) continue;
     const allowed = Array.isArray(c.allowedProviders) ? c.allowedProviders.filter((p, i, a) => PROVIDER_IDS.includes(p) && a.indexOf(p) === i) : [];
     const hint = typeof c.systemHint === "string" ? c.systemHint.slice(0, 600) : b?.systemHint ?? "";
     out.categories[id] = {
@@ -24473,7 +24472,7 @@ function normalizeConfig(raw) {
       group: CATEGORY_GROUPS.includes(c.group) ? c.group : b?.group ?? "custom",
       description: str2(c.description) || b?.description || "",
       primary,
-      fallback: c.fallback === void 0 ? b?.fallback ?? null : normRoute(c.fallback, null),
+      fallback: isShortRoute(c.primary) ? null : c.fallback === void 0 ? b?.fallback ?? null : normRoute(c.fallback, null),
       allowedProviders: allowed.length ? allowed : [...b?.allowedProviders ?? ALL2],
       effort: EFFORTS.includes(c.effort) ? c.effort : b?.effort ?? "balanced",
       ...hint ? { systemHint: hint } : {},
@@ -24489,7 +24488,7 @@ function loadConfig() {
   const raw = readJson2(file);
   if (raw) {
     const cfg2 = normalizeConfig(raw);
-    if (raw.v2_1_migrated && raw.v3_0_migrated && raw.v3_5_migrated && raw.v4_0_migrated && raw.v4_1_migrated && raw.v5_2_migrated) return cfg2;
+    if (raw.v2_1_migrated && raw.v3_0_migrated && raw.v3_5_migrated && raw.v4_0_migrated && raw.v4_1_migrated && raw.v5_2_migrated && !hasShortRoutes(raw)) return cfg2;
     cfg2.v2_1_migrated = true;
     if (!raw.v3_5_migrated) {
       try {
@@ -24575,6 +24574,10 @@ function importScannedMcps(cfg) {
   for (const [id, kv] of Object.entries(secrets)) for (const [k, v] of Object.entries(kv)) if (found[id]) setMcpSecret(id, k, v);
   return Object.keys(found);
 }
+function mapSyncProvider(pid) {
+  if (pid === "claude") return "anthropic";
+  return pid === "openai" || pid === "gemini" ? mapProviderToOmp(pid, Object.keys(readOmpModels().byProvider)) : pid;
+}
 function saveConfig(cfg) {
   writeJsonAtomic2(configPath(), normalizeConfig(cfg));
 }
@@ -24585,7 +24588,7 @@ function updateConfig(fn) {
   writeJsonAtomic2(configPath(), next);
   try {
     if (typeof VAULT_ONLY === "undefined" || !VAULT_ONLY) {
-      ompBridge.syncPrismToOmp({ cfg: next, pluginRoot: typeof PLUGIN_ROOT !== "undefined" ? PLUGIN_ROOT : "" });
+      ompBridge.syncPrismToOmp({ cfg: next, mapProvider: mapSyncProvider, pluginRoot: typeof PLUGIN_ROOT !== "undefined" ? PLUGIN_ROOT : "" });
     }
   } catch {
   }
@@ -24654,6 +24657,7 @@ function resolveCategoryRouteInner(config2, providerStates, categoryId) {
   const c = config2?.categories?.[categoryId];
   const none = (extra = {}) => ({ category: categoryId, provider: null, profile: null, authType: null, model: null, executionMode: null, agentType: null, ready: false, via: null, reason: "", ...extra });
   if (!c) return none({ reason: `Unknown category "${categoryId}"` });
+  if (!c.primary?.provider && !c.fallback?.provider) return none({ denied: true, reason: `No model chosen for "${categoryId}". Pick one in Prism \u2192 Routing.` });
   const availableIds = Object.keys(providerStates || {});
   const attempt = (r, via) => {
     if (!r?.provider) return { hit: null, why: "not configured" };
@@ -25028,9 +25032,9 @@ function importSanitizedRoutingConfig(config2, jsonStr, replaceCustom = false) {
       result.skipped.push(id);
       continue;
     }
-    const primary = vRoute(c.primary);
+    const primary = c.primary == null ? null : vRoute(c.primary);
     const fallback = c.fallback == null ? null : vRoute(c.fallback);
-    if (!primary || fallback === void 0) {
+    if (primary === void 0 || fallback === void 0 || !primary && !config2.categories[id]) {
       result.skipped.push(id);
       continue;
     }
@@ -25040,13 +25044,13 @@ function importSanitizedRoutingConfig(config2, jsonStr, replaceCustom = false) {
       label: scrubText(c.label, 60).trim() || prev?.label || id,
       group: prev?.builtin ? prev.group : CATEGORY_GROUPS.includes(c.group) ? c.group : prev?.group ?? "custom",
       description: scrubText(c.description, 200),
-      primary,
-      fallback,
+      primary: primary ?? prev.primary,
+      fallback: primary ? fallback : prev.fallback,
       allowedProviders: allowed.length ? allowed : [...ALL2],
       effort: EFFORTS.includes(c.effort) ? c.effort : "balanced",
       builtin: !!prev?.builtin
     };
-    if (!next.allowedProviders.includes(primary.provider)) next.allowedProviders.push(primary.provider);
+    if (primary && !next.allowedProviders.includes(primary.provider)) next.allowedProviders.push(primary.provider);
     if (typeof c.systemHint === "string" && c.systemHint.trim()) next.systemHint = scrubText(c.systemHint);
     else if (prev?.systemHint) next.systemHint = prev.systemHint;
     config2.categories[id] = next;
@@ -25418,7 +25422,7 @@ function launchWorkerRun(pluginRoot, opts = {}) {
 
 // server.mjs
 var HERE = path6.dirname(fileURLToPath(import.meta.url));
-var VERSION = "1.2.0";
+var VERSION = "0.2.1";
 var VAULT_ONLY = process.argv.includes("--vault-only");
 var AUTHOR = "icecubes";
 var log5 = (...a) => console.error("[ai-hub]", ...a);

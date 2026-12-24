@@ -6,7 +6,7 @@
 
 **Multi-AI orchestrator, 3D Swarm Studio, Vault Link Graph, and Disassembler hub built natively for [Tern](https://stencil.so/tern).**
 
-`v1.2.0` · `Built for Tern & OMP`
+`v0.2.1` · `Built for Tern & OMP`
 
 <br/>
 
@@ -140,6 +140,6 @@ Open **Prism → Share** to export or import your routing rules and MCP template
 
 <div align="center">
 
-**Prism v1.2.0** · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)
+**Prism v0.2.1** · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)
 
 </div>

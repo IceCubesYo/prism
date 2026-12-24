@@ -5,14 +5,13 @@ import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const VERSION = "1.2.0";
+export const VERSION = "0.2.1";
 
 const OMP_PROVIDER_RE = /^[a-z0-9][a-z0-9_.:-]{0,63}$/i;
 const PERMISSION_MODES = ["bypassPermissions", "acceptEdits", "default"];
 const THINK_MAP = { fast: "low", balanced: "medium", deep: "high", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max", off: "off", minimal: "minimal" };
 const APPROVAL_MAP = { bypassPermissions: "yolo", acceptEdits: "write", default: "always-ask" };
 
-const route = (provider, model) => ({ provider, profile: "omp", model });
 const category = (label, group, description, primary, fallback, effort, systemHint = "") => ({
     label,
     group,
@@ -23,7 +22,6 @@ const category = (label, group, description, primary, fallback, effort, systemHi
     systemHint,
     builtin: true,
 });
-const AN = (m) => route("anthropic", m);
 
 export const DEFAULT_SETTINGS = {
     defaultConcurrency: 4,
@@ -43,28 +41,28 @@ export const DEFAULT_CONFIG = {
     notes: [],
     ompDefaults: {},
     categories: {
-        coding: category("Coding & Implementation", "engineering", "Implementation, refactoring, scripts, features", AN("claude-mythos-5-2"), null, "balanced", "Implement the change with minimal, idiomatic edits. Run relevant tests/builds before finishing."),
-        debugging: category("Debugging & Root Cause", "engineering", "Root-cause analysis of bugs, crashes, leaks, regressions", AN("claude-mythos-5-2"), null, "deep", "Find the true root cause with evidence before fixing; state hypothesis, proof and the minimal fix."),
-        architecture: category("Architecture & System Design", "engineering", "System design, module boundaries, trade-off analysis", AN("claude-mythos-5-2"), null, "deep", "Compare options with explicit trade-offs; recommend one and note risks and migration steps."),
-        frontend: category("Frontend & UI/UX", "engineering", "UI components, CSS, accessibility, UX flows", AN("claude-opus-5-5"), null, "balanced", "Prioritise accessible, responsive, consistent UI; follow the project's existing component conventions."),
-        testing: category("Testing & QA", "engineering", "Unit/integration tests, coverage, QA verification", AN("claude-opus-5-5"), null, "balanced", "Write deterministic, focused tests; cover edge cases and report exact commands and pass/fail results."),
-        devops: category("DevOps, Shell & Infra", "engineering", "CI/CD, Docker, shell, deployment, infrastructure", AN("claude-opus-5-5"), null, "balanced", "Prefer reproducible, idempotent, least-privilege changes; never expose secrets."),
-        review: category("Code Review & Audit", "analysis", "Code review, audits, correctness and quality checks", AN("claude-mythos-5-2"), null, "deep", "Review for correctness, edge cases and regressions; list findings by severity with file:line. Do not edit unless asked."),
-        security: category("Security & Reverse Engineering", "analysis", "Vulnerabilities, threat modelling, reverse engineering", AN("claude-mythos-5-2"), null, "deep", "Defensive/authorised analysis only; report concrete findings with evidence, impact and remediation."),
-        data: category("Data, SQL & Math", "analysis", "SQL, data analysis, statistics, mathematics", AN("claude-mythos-5-2"), null, "deep", "Show reasoning and verify numerically; state assumptions and validate results with a quick check."),
-        performance: category("Performance & Optimization", "analysis", "Profiling, latency, memory and throughput optimization", AN("claude-mythos-5-2"), null, "deep", "Measure before and after; target the dominant bottleneck and report quantified gains."),
-        reading: category("Reading & Codebase Mapping", "research", "Long docs, codebase mapping, multi-file reading", AN("claude-opus-5-5"), null, "fast", "Read broadly and return a compact structured map (files, responsibilities, key symbols); no edits."),
-        research: category("Deep Research & Synthesis", "research", "Multi-source research, comparisons, synthesis", AN("claude-mythos-5-2"), null, "balanced", "Synthesize multiple sources, cite them, separate facts from inference and end with a clear conclusion."),
-        summarization: category("Quick Summaries & Triage", "research", "TL;DR, summaries, triage, extraction", AN("claude-opus-5-5"), null, "fast", "Be concise: bullet the key points and action items only."),
-        art: category("Art & Image Generation", "creative", "Image generation, concept art, visual assets", AN("claude-opus-5-5"), null, "balanced", ""),
-        design: category("Visual Design & Diagrams", "creative", "Visual design, diagrams, SVG, mockups, branding", AN("claude-opus-5-5"), null, "balanced", "Deliver clean, consistent visuals (SVG/Mermaid/spec) with rationale for layout, colour and typography."),
-        writing: category("Writing, Docs & READMEs", "creative", "Documentation, READMEs, prose, explanations", AN("claude-opus-5-5"), null, "balanced", "Write clear, structured, audience-appropriate prose; match the project's existing tone and format."),
-        brainstorming: category("Brainstorming & Ideation", "creative", "Ideas, naming, options, creative exploration", AN("claude-opus-5-5"), null, "balanced", "Generate diverse options, then rank the best few with one-line rationale."),
-        automation: category("Agents, Workflows & Scripts", "automation", "Agents, workflows, automation scripts, tooling", AN("claude-opus-5-5"), null, "balanced", "Build robust, re-runnable automation with clear inputs/outputs and error handling."),
-        translation: category("Translation & Formatting", "automation", "Translation, localisation, reformatting, conversion", AN("claude-opus-5-5"), null, "fast", "Preserve meaning, tone and structure exactly; output only the converted text."),
-        reversing: category("Reverse Engineering", "analysis", "Tern Disassembler (IDA Pro / Ghidra / Binary Ninja / Static), decompilation, xrefs, structs & binary analysis", AN("claude-mythos-5-2"), null, "deep", "Use Tern Disassembler and OMP's built-in binary-analysis tools (read analysis selectors + eval dsm namespace backed by IDA Pro / Ghidra / Binary Ninja / Static) to verify addresses, pseudocode, xrefs, and struct layouts directly. Record verified offsets and findings in the Vault."),
-        "3d": category("3D Modeling & Blender", "creative", "Blender scenes, meshes, materials, shaders, spatial assets", AN("claude-opus-5-5"), null, "balanced", "Use attached 3D/Blender MCP tools to inspect scene hierarchy before mutating geometry or materials."),
-        general: category("General / Everything", "automation", "Default fallback for any other task", AN("claude-opus-5-5"), null, "fast", ""),
+        coding: category("Coding & Implementation", "engineering", "Implementation, refactoring, scripts, features", null, null, "balanced", "Implement the change with minimal, idiomatic edits. Run relevant tests/builds before finishing."),
+        debugging: category("Debugging & Root Cause", "engineering", "Root-cause analysis of bugs, crashes, leaks, regressions", null, null, "deep", "Find the true root cause with evidence before fixing; state hypothesis, proof and the minimal fix."),
+        architecture: category("Architecture & System Design", "engineering", "System design, module boundaries, trade-off analysis", null, null, "deep", "Compare options with explicit trade-offs; recommend one and note risks and migration steps."),
+        frontend: category("Frontend & UI/UX", "engineering", "UI components, CSS, accessibility, UX flows", null, null, "balanced", "Prioritise accessible, responsive, consistent UI; follow the project's existing component conventions."),
+        testing: category("Testing & QA", "engineering", "Unit/integration tests, coverage, QA verification", null, null, "balanced", "Write deterministic, focused tests; cover edge cases and report exact commands and pass/fail results."),
+        devops: category("DevOps, Shell & Infra", "engineering", "CI/CD, Docker, shell, deployment, infrastructure", null, null, "balanced", "Prefer reproducible, idempotent, least-privilege changes; never expose secrets."),
+        review: category("Code Review & Audit", "analysis", "Code review, audits, correctness and quality checks", null, null, "deep", "Review for correctness, edge cases and regressions; list findings by severity with file:line. Do not edit unless asked."),
+        security: category("Security & Reverse Engineering", "analysis", "Vulnerabilities, threat modelling, reverse engineering", null, null, "deep", "Defensive/authorised analysis only; report concrete findings with evidence, impact and remediation."),
+        data: category("Data, SQL & Math", "analysis", "SQL, data analysis, statistics, mathematics", null, null, "deep", "Show reasoning and verify numerically; state assumptions and validate results with a quick check."),
+        performance: category("Performance & Optimization", "analysis", "Profiling, latency, memory and throughput optimization", null, null, "deep", "Measure before and after; target the dominant bottleneck and report quantified gains."),
+        reading: category("Reading & Codebase Mapping", "research", "Long docs, codebase mapping, multi-file reading", null, null, "fast", "Read broadly and return a compact structured map (files, responsibilities, key symbols); no edits."),
+        research: category("Deep Research & Synthesis", "research", "Multi-source research, comparisons, synthesis", null, null, "balanced", "Synthesize multiple sources, cite them, separate facts from inference and end with a clear conclusion."),
+        summarization: category("Quick Summaries & Triage", "research", "TL;DR, summaries, triage, extraction", null, null, "fast", "Be concise: bullet the key points and action items only."),
+        art: category("Art & Image Generation", "creative", "Image generation, concept art, visual assets", null, null, "balanced", ""),
+        design: category("Visual Design & Diagrams", "creative", "Visual design, diagrams, SVG, mockups, branding", null, null, "balanced", "Deliver clean, consistent visuals (SVG/Mermaid/spec) with rationale for layout, colour and typography."),
+        writing: category("Writing, Docs & READMEs", "creative", "Documentation, READMEs, prose, explanations", null, null, "balanced", "Write clear, structured, audience-appropriate prose; match the project's existing tone and format."),
+        brainstorming: category("Brainstorming & Ideation", "creative", "Ideas, naming, options, creative exploration", null, null, "balanced", "Generate diverse options, then rank the best few with one-line rationale."),
+        automation: category("Agents, Workflows & Scripts", "automation", "Agents, workflows, automation scripts, tooling", null, null, "balanced", "Build robust, re-runnable automation with clear inputs/outputs and error handling."),
+        translation: category("Translation & Formatting", "automation", "Translation, localisation, reformatting, conversion", null, null, "fast", "Preserve meaning, tone and structure exactly; output only the converted text."),
+        reversing: category("Reverse Engineering", "analysis", "Tern Disassembler (IDA Pro / Ghidra / Binary Ninja / Static), decompilation, xrefs, structs & binary analysis", null, null, "deep", "Use Tern Disassembler and OMP's built-in binary-analysis tools (read analysis selectors + eval dsm namespace backed by IDA Pro / Ghidra / Binary Ninja / Static) to verify addresses, pseudocode, xrefs, and struct layouts directly. Record verified offsets and findings in the Vault."),
+        "3d": category("3D Modeling & Blender", "creative", "Blender scenes, meshes, materials, shaders, spatial assets", null, null, "balanced", "Use attached 3D/Blender MCP tools to inspect scene hierarchy before mutating geometry or materials."),
+        general: category("General / Everything", "automation", "Default fallback for any other task", null, null, "fast", ""),
     },
 };
 

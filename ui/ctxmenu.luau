@@ -283,7 +283,7 @@ local function buildRows(st: any, snap: any, model: any, actions: any): { any }
                 st.setDraft("rt:builtin", if c.builtin then "1" else "0")
                 st.setDraft("rt:group", tostring(c.group or (if c.builtin then "engineering" else "custom")))
                 st.setDraft("rt:effort", tostring(c.effort or "balanced"))
-                st.setDraft("rt:pp", tostring(res.provider or p.provider or "anthropic"))
+                st.setDraft("rt:pp", tostring(res.provider or p.provider or ""))
                 st.setDraft("rt:pprof", tostring(res.profile or p.profile or "omp"))
                 st.setDraft("rt:pm", tostring(res.model or p.model or ""))
                 if type(fb) == "table" and fb.provider then
@@ -409,13 +409,6 @@ local function buildRows(st: any, snap: any, model: any, actions: any): { any }
             st.setDraft("rt:fp", "")
             st.setDraft("rt:fprof", "")
             st.setDraft("rt:fm", "")
-            local ready = U.readyAccounts(snap)
-            if ready[1] then
-                st.setDraft("rt:pp", ready[1].provider)
-                st.setDraft("rt:pprof", ready[1].profile)
-                st.setDraft("rt:pm", ready[1].defaultModel)
-            end
-
             actions.openModal(u, "route-edit")
         end)
         addItem("p-rtst", "search", if st.routeTesterOpen then "Hide route tester" else "Test prompt routing", "", function()

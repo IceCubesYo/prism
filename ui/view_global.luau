@@ -87,7 +87,7 @@ function M.renderProviders(st: any, snap: any, actions: any): { dom.VNode }
     }
 
     local count = 0
-    for _, pid in U.sortedProviderKeys(provs) do
+    for _, pid in U.sortedKeys(provs) do
         local p = provs[pid]
         if type(p) == "table" and type(p.profiles) == "table" then
             for _, pr in p.profiles do
@@ -95,7 +95,7 @@ function M.renderProviders(st: any, snap: any, actions: any): { dom.VNode }
                     count += 1
                     local k = pid .. ":" .. tostring(pr.name)
                     local models = if type(pr.models) == "table" then pr.models else {}
-                    local defModel = tostring(pr.defaultModel or (models[1] and models[1].id) or "default")
+                    local defModel = if pr.defaultModel and pr.defaultModel ~= "" then tostring(pr.defaultModel) else "Not set"
                     local credLbl = tostring(pr.credentialType or pr.authType or "omp")
                     local statusTxt = tostring(pr.statusText or pr.email or pr.accountHint or "Connected in OMP")
                     local quotaTag = ""
@@ -335,8 +335,9 @@ function M.renderRouting(st: any, snap: any, model: any, actions: any): { dom.VN
         local matchGrp = grpFilter == "all" or cg == grpFilter
         local p = c.primary or {}
         local res = c.resolved or {}
-        local effProv = tostring(res.provider or p.provider or "none")
-        local effMod = tostring(res.model or p.model or "default")
+        local effProv = tostring(res.provider or p.provider or "")
+        local effMod = tostring(res.model or p.model or "")
+        local modelTxt = if effProv == "" then "No model chosen" elseif effMod == "" then "default" else effMod
         local hay = string.lower(cid .. " " .. tostring(c.label or "") .. " " .. effProv .. " " .. effMod)
         local matchQ = q == "" or string.find(hay, q, 1, true) ~= nil
         if matchGrp and matchQ then
@@ -361,8 +362,8 @@ function M.renderRouting(st: any, snap: any, model: any, actions: any): { dom.VN
                     h("div", "rt-s-" .. cid, { class = "cell-sub mono truncate", text = cid .. " · agent:" .. agName }),
                 }),
                 h("div", "rt-c2-" .. cid, { class = "min-w-0" }, {
-                    h("div", "rt-m-" .. cid, { class = "mono cell-main truncate", text = effMod }),
-                    h("div", "rt-p-" .. cid, { class = "cell-sub mono truncate", text = effProv .. " (OMP)" }),
+                    h("div", "rt-m-" .. cid, { class = "mono cell-main truncate", text = modelTxt }),
+                    h("div", "rt-p-" .. cid, { class = "cell-sub mono truncate", text = if effProv ~= "" then effProv .. " (OMP)" else "Click Edit to pick one" }),
                 }),
                 h("div", "rt-c3-" .. cid, { class = "cell-sub mono truncate", text = fbTxt }),
                 h("div", "rt-c4-" .. cid, { class = "cell-sub mono truncate", text = if #mcpNames > 0 then table.concat(mcpNames, ", ") else "—" }),
@@ -417,9 +418,9 @@ function M.renderRouting(st: any, snap: any, model: any, actions: any): { dom.VN
         local isNew = st.draft("rt:isNew", "0") == "1"
         local isBuiltin = st.draft("rt:builtin", "0") == "1"
         local ready = U.readyAccounts(snap)
-        local pp = st.draft("rt:pp", ready[1] and ready[1].provider or "")
-        local pprof = st.draft("rt:pprof", ready[1] and ready[1].profile or "omp")
-        local pm = st.draft("rt:pm", ready[1] and ready[1].defaultModel or "")
+        local pp = st.draft("rt:pp", "")
+        local pprof = st.draft("rt:pprof", "omp")
+        local pm = st.draft("rt:pm", "")
         local fp = st.draft("rt:fp", "")
         local fprof = st.draft("rt:fprof", "")
         local fm = st.draft("rt:fm", "")
@@ -622,13 +623,13 @@ function M.renderRouting(st: any, snap: any, model: any, actions: any): { dom.VN
         table.insert(footRight, h("button", "rte-cc", { class = "btn btn-sm", text = "Cancel", on = { click = function(u) actions.closeModal(u) end } }))
         table.insert(footRight, h("button", "rte-go", {
             class = "btn btn-primary btn-sm",
-            text = if isNew then "Create route" else "Save route",
+            text = if pp == "" or pm == "" then "Pick a model" elseif fp ~= "" and fm == "" then "Pick a fallback model" elseif isNew then "Create route" else "Save route",
             on = {
                 click = function(u)
                     local lbl = U.trim(st.draft("rt:label", ""))
                     local rawId = if isNew then string.lower(string.gsub(lbl, "[^a-zA-Z0-9_-]+", "-")) else st.draft("rt:id", "")
                     local rid = string.gsub(string.gsub(rawId, "^[-_]+", ""), "[-_]+$", "")
-                    if rid == "" or pp == "" then return end
+                    if rid == "" or pp == "" or pm == "" or (fp ~= "" and fm == "") then return end
                     local safeGrp = if grp ~= "" then grp else "custom"
                     local safeEff = if eff ~= "" then eff else "balanced"
                     local args: { [string]: any } = {
@@ -652,7 +653,7 @@ function M.renderRouting(st: any, snap: any, model: any, actions: any): { dom.VN
         }))
 
         table.insert(out, U.modalEl("m-rte", if isNew then "New Route" else ("Edit Route · " .. st.draft("rt:label", "")), "Routes directly through OMP across all connected accounts.", body, {
-            h("span", "rte-sum", { class = "mono cell-sub truncate min-w-0", text = pp .. "/" .. (if pm ~= "" then pm else "default") .. " → " .. (if fp ~= "" then (fp .. "/" .. (if fm ~= "" then fm else "default")) else "No fallback") }),
+            h("span", "rte-sum", { class = "mono cell-sub truncate min-w-0", text = (if pp == "" then "No provider chosen" else pp .. "/" .. (if pm ~= "" then pm else "no model chosen")) .. " → " .. (if fp ~= "" then (fp .. "/" .. (if fm ~= "" then fm else "default")) else "No fallback") }),
             h("div", "rte-fr", { class = "row-inline" }, footRight),
         }, function(u) actions.closeModal(u) end, st.closingModal))
     end

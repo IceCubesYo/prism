@@ -348,8 +348,8 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
 
     local revCat = snap and snap.categories and snap.categories.reversing or nil
     local revRes = revCat and revCat.resolved or {}
-    local revModel = tostring(revRes.model or (revCat and revCat.primary and revCat.primary.model) or "claude-mythos-5-2")
-    local revProv = tostring(revRes.provider or (revCat and revCat.primary and revCat.primary.provider) or "anthropic")
+    local revModel = tostring(revRes.model or (revCat and revCat.primary and revCat.primary.model) or "No model chosen")
+    local revProv = tostring(revRes.provider or (revCat and revCat.primary and revCat.primary.provider) or "set in Routing")
 
     local resolvedLabel = resolvedBe
     for _, b in backends do

@@ -838,7 +838,7 @@ function parseSubagentFile(file, parentStem, cfg) {
     const agent = taskMeta?.agent || inferredAgent || "task";
     const category = categoryForAgent(agent);
     const project = resolveProjectForCwd(cfg, cwd);
-    const id = sessionId ? `omp-${sessionId}` : `omp-${slugify(parentStem).slice(0, 18)}-${slugify(taskId).slice(0, 24)}`;
+    const id = sessionId ? `omp-${sessionId}` : `omp-${slugifyProject(parentStem).slice(0, 18)}-${slugifyProject(taskId).slice(0, 24)}`;
 
     let status = "running";
     let endedAt = null;
@@ -876,7 +876,7 @@ function parseSubagentFile(file, parentStem, cfg) {
     const tEnd = endedAt ? Date.parse(endedAt) || st.mtimeMs : Date.now();
     const lastStep = steps[steps.length - 1];
     const parentIdMatch = parentStem.match(/_([0-9a-f-]{8,})$/i);
-    const parentId = parentIdMatch ? parentIdMatch[1] : slugify(parentStem).slice(0, 24);
+    const parentId = parentIdMatch ? parentIdMatch[1] : slugifyProject(parentStem).slice(0, 24);
     const previewBase = taskMeta?.description || prompt || taskId;
 
     const rec = {

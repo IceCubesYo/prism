@@ -1,0 +1,13 @@
+# seed: demo
+# ui: host-probe
+# slow: vault_read checkout-latency 3000
+# slow: state checkout-latency 3000
+plugins run plugin.prism.vault
+expect-node ".probe.is-loaded"
+click ".do-readslow"
+click ".do-refresh"
+click ".do-read"
+expect-text "note=02-Notes/pricing-rules.md"
+pause 6000
+expect-text "note=02-Notes/pricing-rules.md"
+expect-no-text "note=02-Notes/checkout-latency.md"

@@ -1,0 +1,18 @@
+# seed: demo
+# refuse: ai_hub_delete_note The notes are locked.
+plugins run plugin.prism.open_over
+expect-node ".hub-nav-cnt"
+click "[data-key='nav-notes']"
+expect-node "[data-key='nt-pick-tone']"
+click "[data-key='nt-pick-tone']"
+click "[data-key='ntr-edit']"
+click "[data-key='nte-ta-tone']"
+type " Typed but not saved."
+wait 300
+click "[data-key='nt-row-tone']" right
+click "[data-key='ctx-mi-n-del']"
+expect-node ".mdl-go"
+click ".mdl-go"
+expect-node ".toast.err"
+expect-text "Typed but not saved."
+expect-text "Unsaved changes"

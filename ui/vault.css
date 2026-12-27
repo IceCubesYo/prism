@@ -1,0 +1,218 @@
+.vault-reader {
+    position: relative;
+}
+
+.graph-wrap {
+    overflow: clip;
+}
+
+.vault-reader > .notice {
+    margin: 8px 12px 0;
+}
+
+.vault-reader > .notice,
+.hub-notices > .notice {
+    flex-wrap: wrap;
+}
+
+.vault-reader .notice-acts,
+.hub-notices .notice-acts {
+    flex-shrink: 1;
+}
+
+.vault-doc-body.is-editing {
+    display: flex;
+    overflow: hidden;
+    padding: 10px 12px 12px;
+}
+
+.vault-ed-ta {
+    min-height: 0;
+    resize: none;
+}
+
+.input-gsearch {
+    padding: 0 9px;
+}
+
+.vault-tree-hd > .t-dim {
+    white-space: nowrap;
+}
+
+.vault-item > *,
+.vault-item > * > * {
+    pointer-events: none;
+}
+
+.vault-item-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+}
+
+.vault-unsaved {
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--warn-ink);
+}
+
+.vault-status {
+    font-size: 11.5px;
+    color: var(--t3);
+    white-space: nowrap;
+}
+
+.vault-status.is-unsaved {
+    color: var(--warn-ink);
+}
+
+.vault-link {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.vault-links-bar {
+    max-height: 30%;
+    overflow-y: auto;
+    flex-shrink: 0;
+}
+
+.vault-props-bar {
+    flex-shrink: 0;
+}
+
+.hub-notices {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 18px 0;
+    flex-shrink: 0;
+}
+
+.hub-notices:empty {
+    display: none;
+}
+
+.boot {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+}
+
+.skel {
+    border-radius: var(--r-ctl);
+    background: var(--fill-2);
+    animation: skeletonPulse 1.6s var(--ease) infinite;
+}
+
+.skel-stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.skel-stats > .skel {
+    height: 52px;
+}
+
+.skel-bar > .skel {
+    width: 210px;
+    max-width: 100%;
+    height: 28px;
+}
+
+.skel-split {
+    display: flex;
+    flex: 1;
+    gap: 12px;
+    min-height: 220px;
+}
+
+.skel-split > .skel:first-child {
+    flex: 0 1 280px;
+}
+
+.skel-split > .skel:last-child {
+    flex: 1 1 0;
+}
+
+.skel-split.is-stage {
+    flex-direction: row-reverse;
+}
+
+.skel-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.skel-rows > .skel {
+    height: 44px;
+}
+
+.sf-paused .skel {
+    animation-play-state: paused;
+}
+
+@keyframes skeletonPulse {
+    0%, 100% {
+        opacity: 0.5;
+    }
+
+    50% {
+        opacity: 0.9;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .skel,
+    .blank-detail.is-loading {
+        animation: none;
+    }
+}
+
+@container shell (max-width: 760px) {
+    .hub-notices {
+        padding: 8px 10px 0;
+    }
+}
+
+@container shell (max-width: 520px) {
+    .hub-notices {
+        padding: 6px 8px 0;
+    }
+}
+
+@container main (max-width: 480px) {
+    .skel-split > .skel:first-child {
+        display: none;
+    }
+
+    .vault-links-bar .t-dim {
+        width: 100%;
+    }
+
+    .vault-meta {
+        display: none;
+    }
+
+    .studio-split > .vault-list {
+        width: 100%;
+        flex: 0 0 150px;
+    }
+}
+
+.field-hint.t-bad {
+    color: var(--bad-ink);
+}
+
+.vault-hint {
+    padding: 8px 10px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--t3);
+}

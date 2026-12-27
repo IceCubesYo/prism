@@ -6,7 +6,7 @@ This rule is active in every conversation and workspace inside **Tern** (**OMP**
 
 ## 1. Native OMP Subagent Routing (Powered by Prism)
 
-Prism automatically syncs your **Routing** table (`~/.ai-orchestrator/config.json`) directly into OMP's native subagents (`~/.omp/agent/agents/*.md` and `task.agentModelOverrides`), and streams every native OMP `task` subagent live into Prism's **3D Swarm Studio**, **Table**, **Inspector**, and **Usage**.
+Prism applies your **Routing** table (`~/.ai-orchestrator/config.json`) to OMP's native subagents: specialists are written to `~/.omp/agent/agents/*.md`, and Prism's OMP extension picks the model, fallback, thinking level and MCPs each time a subagent starts, without changing `config.yml`. It also streams every native OMP `task` subagent live into Prism's **3D Swarm Studio**, **Table**, **Inspector**, and **Usage**.
 
 - **Use OMP's native `task` tool directly** with the most specific Prism-routed specialist agent instead of doing multi-file work solo in the main turn:
   - `scout` — fast codebase reading & mapping (`reading` route)
@@ -41,6 +41,7 @@ Prism registers a lean 9-tool `prism` Vault MCP server exposed directly in OMP (
 
 - **Always pass `--project "$PWD"`** (or `"project": "<cwd>"` in `-j`) on every `mcp__prism_vault_*` call so the exact project Vault is targeted even across multiple open Tern workspaces.
 - **Session start**: Prism's OMP extension loads project memory and the live routing table automatically in new chats and after compaction. Run `mcp__prism_vault_brief --project "$PWD"` only if no "Prism memory" block is in context.
-- **Surgical reads**: use `mcp__prism_vault_search` first, then `mcp__prism_vault_read` with `--metadata-only`, `--heading`, or `--line-limit`.
+- **Surgical reads**: use `mcp__prism_vault_search` first, then `mcp__prism_vault_read` with `--metadataOnly`, `--heading`, or `--lineLimit`.
 - **Persist real findings & decisions**: save investigation findings in `02-Notes/<topic>.md`, key decisions in `04-Decisions/<topic>.md`, session handoffs in `03-Sessions/YYYY-MM-DD-<slug>.md`, and concise active status (`< 60` lines) in `01-Active.md` using `mcp__prism_vault_write` (with `--template` + `--title`), `mcp__prism_vault_patch`, or `mcp__prism_vault_append`.
+- **Link every note**: connect notes with `[[note-name]]` in the text or under `## Related`, and list new notes in the hub note for their topic (or `01-Active.md`). When a save reports related notes, add the ones that truly relate. Follow links and backlinks with `mcp__prism_vault_read --metadataOnly` instead of reading whole notes.
 - **Global preferences** belong in Prism's **Notes** tab (`Alt+Shift+N`), never inside a single project's Vault.

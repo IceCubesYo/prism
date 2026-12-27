@@ -2,11 +2,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnCapture, loadConfig, runsDir, writeJsonAtomic, pruneRuns, resolveProjectVaultForCwd } from "./run-worker.mjs";
+import { HEARTBEAT_MS, pruneRuns, recordFile, sweepWorktrees, writeJsonAtomic } from "../../../mcp-app/dist/shared.mjs";
+import { loadConfig, resolveWorkerProject, spawnCapture } from "./run-worker.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WORKER = path.join(HERE, "run-worker.mjs");
-const USAGE = `Usage: node run-swarm.mjs --manifest <path.json> [--max-concurrency <N=settings.defaultConcurrency|4>] [--output-log <path>] [--summary-lines <N=12>] [--default-timeout <sec=600>]`;
+const USAGE = `Usage: node run-swarm.mjs --manifest <path.json> [--max-concurrency <N=settings.defaultConcurrency|4>] [--output-log <path>] [--summary-lines <N=12>] [--default-timeout <sec=600>] [--worktree]`;
 
 function parseArgs(argv) {
     const a = {};
@@ -87,12 +88,10 @@ async function main() {
     const taskIds = tasks.map((t, i) => String(t?.id || `worker-${i + 1}`));
     const runIds = tasks.map((_, i) => `run-${swarmId.slice(6)}-${i + 1}`);
     const swarmCwd = path.resolve(tasks.map((t) => t?.cwd ?? t?.workingDir).find(Boolean) || process.cwd());
-    let swarmProject = null;
-    try {
-        swarmProject = resolveProjectVaultForCwd(loadConfig(), swarmCwd, tasks.find((t) => t?.project)?.project).id;
-    } catch {}
+    const swarmProject = resolveWorkerProject(loadConfig(), swarmCwd, tasks.find((t) => t?.project)?.project).id;
+    const useWorktrees = a.worktree !== undefined && a.worktree !== "false";
     const startedAt = new Date().toISOString();
-    const swarmFile = path.join(runsDir(), `${swarmId}.json`);
+    const swarmFile = recordFile(swarmId);
     const t00 = Date.now();
     let swarmEnd = null;
     const writeSwarm = (status = "running") => {
@@ -122,8 +121,10 @@ async function main() {
     };
     process.on("SIGINT", onSignal);
     process.on("SIGTERM", onSignal);
-    pruneRuns();
     writeSwarm("running");
+    const heartbeat = setInterval(() => writeSwarm("running"), HEARTBEAT_MS);
+    heartbeat.unref();
+    void pruneRuns().catch((error) => process.stderr.write(`[warn] Old runs could not be cleaned up: ${error.message}\n`));
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-hub-swarm-"));
     const t0 = Date.now();
 
@@ -154,7 +155,7 @@ async function main() {
             opt("--vault-note", task.vaultNote);
             opt("--project", task.project);
             args.push("--swarm-id", swarmId, "--task-id", id, "--run-id", runIds[idx]);
-            if (task.worktree) args.push("--worktree", ...(typeof task.worktree === "string" ? [task.worktree] : []));
+            if (task.worktree ?? useWorktrees) args.push("--worktree");
             for (const m of [].concat(task.mcps ?? task.mcp ?? [])) {
                 opt("--mcp", m);
             }
@@ -193,6 +194,7 @@ async function main() {
     const total = ((Date.now() - t0) / 1000).toFixed(1);
     const ok = results.filter((r) => r.status === "ok").length;
     swarmEnd = { endedAt: new Date().toISOString() };
+    clearInterval(heartbeat);
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
     writeSwarm(ok === results.length ? "ok" : ok > 0 ? "partial" : "error");
@@ -227,13 +229,16 @@ async function main() {
         }
     }
 
+    await sweepWorktrees();
     return ok === results.length ? 0 : 1;
 }
 
 main().then(
-    (c) => process.exit(c),
+    (code) => {
+        process.exitCode = code;
+    },
     (e) => {
         process.stderr.write(String(e?.stack || e) + "\n");
-        process.exit(1);
+        process.exitCode = 1;
     },
 );

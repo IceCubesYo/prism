@@ -1,0 +1,16 @@
+# seed: demo
+plugins run plugin.prism.open_over
+expect-node ".hub-nav-btn"
+click ".hub-nav-btn:nth-of-type(4)"
+expect-text "atlas-large is limited until"
+expect-text "Usage limit reached, try again in 2 hours."
+expect-text "Consider swapping the two models of Coding"
+expect-text "18 of 22 routes have no model"
+shot limited
+click ".notice.is-warn .btn"
+expect-no-text "is limited until"
+click ".row-note .btn:nth-of-type(1)"
+expect-node ".g-routes-full:nth-of-type(7) .col-primary [title=\"mock/borealis-pro\"]"
+expect-node ".g-routes-full:nth-of-type(7) .col-fallback [title=\"mock/atlas-large\"]"
+expect-no-text "Consider swapping"
+shot swapped

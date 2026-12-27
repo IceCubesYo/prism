@@ -13,13 +13,15 @@ prism = "icons/prism.svg"
 
 [ui.main]
 entry = "ui/hub.luau"
-styles = ["ui/hub.css"]
+styles = ["ui/hub.css", "ui/vault.css", "ui/swarm.css", "ui/setup.css"]
 modules = [
   "ui/dom.luau",
   "ui/util.luau",
   "ui/ctxmenu.luau",
   "ui/swarm3d.luau",
   "ui/vaultgraph.luau",
+  "ui/run_inspector.luau",
+  "ui/view_setup.luau",
   "ui/view_swarm.luau",
   "ui/view_vault.luau",
   "ui/view_disasm.luau",

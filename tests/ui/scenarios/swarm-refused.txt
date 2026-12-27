@@ -1,0 +1,44 @@
+# seed: demo
+# refuse: ai_hub_launch_run No provider is connected.
+# refuse: ai_hub_message_run The agent did not respond.
+# answer: ai_hub_retry_run {"result":{"run":{"runId":"omp-0a1b2c3d-2222-7000-8000-000000000002"}}}
+# slow: ai_hub_launch_run tax 3000
+size 1280 820
+plugins run plugin.prism.open_over
+expect-node ".run-insp"
+click ".seg-group button:nth-child(3)"
+click ".run-table > :nth-child(3)"
+expect-node ".run-msg-in"
+click ".run-msg-in"
+type "Report the p95"
+key Enter
+expect-text "Not sent. The agent did not respond."
+expect-text "Report the p95"
+expect-node ".run-msg .btn:not(.is-disabled)"
+shot swarm-message-refused
+click ".hub-top-acts .btn-primary"
+click ".modal-body textarea"
+type "Check the tax table"
+expect-node ".modal-foot .btn-primary:not(.is-disabled)"
+click ".modal-foot .btn-primary"
+expect-node ".modal-foot .btn-primary.is-disabled"
+expect-node ".modal-foot .foot-error"
+expect-node ".modal-foot .btn-primary:not(.is-disabled)"
+shot swarm-launch-refused
+key Escape
+wait 400
+click ".hub-top-acts .btn-primary"
+expect-node ".modal-foot .btn-primary:not(.is-disabled)"
+shot swarm-prompt-kept
+key Escape
+wait 400
+click ".run-table > :nth-child(5)"
+click ".run-tabs button:nth-child(2)"
+expect-text "Audit every price calculation"
+click ".run-acts button:nth-child(1)"
+expect-node ".modal-foot .btn-primary:not(.is-disabled)"
+click ".modal-foot .btn-primary"
+pause 1000
+wait 400
+expect-text "Looking at the cart first."
+shot swarm-retry-transcript

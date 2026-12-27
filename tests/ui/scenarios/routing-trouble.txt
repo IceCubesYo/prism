@@ -1,0 +1,16 @@
+# seed: trouble
+plugins run plugin.prism.open_over
+expect-node ".hub-nav-btn"
+click ".hub-nav-btn:nth-of-type(4)"
+expect-text "Prism could not update mcp.json in OMP"
+expect-text "Prism left 2 of your own OMP settings as you set them"
+shot trouble
+click ".quiet-line .btn"
+expect-node ".modal-body .sync-item:nth-of-type(3)"
+wait 300
+shot list
+click ".modal-foot .btn"
+wait 500
+click ".hub-nav-btn:nth-of-type(6)"
+expect-text "Prism could not update OMP's mcp.json"
+shot servers

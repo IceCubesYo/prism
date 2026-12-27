@@ -1,0 +1,13 @@
+# seed: broken
+plugins run plugin.prism.vault
+expect-node ".vault-item.is-active"
+expect-text "Prism cannot read its settings file"
+expect-text "Nothing was overwritten"
+shot notice
+click ".hub-notices .btn"
+expect-node ".mdl-go"
+shot restore-question
+click ".mdl-go"
+expect-no-text "Prism cannot read its settings file"
+expect-text "Demo shop"
+shot restored

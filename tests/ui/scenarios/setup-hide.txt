@@ -1,0 +1,11 @@
+# seed: fresh
+plugins run plugin.prism.open_over
+expect-text "1 of 3 done"
+click ".setup-head .btn-ghost"
+expect-no-text "Set up Prism"
+click ".hub-nav-btn:nth-of-type(9)"
+expect-text "Show setup guide"
+click ".kv-row.is-setup .btn"
+expect-text "Hide setup guide"
+click ".hub-nav-btn:nth-of-type(1)"
+expect-text "Set up Prism"

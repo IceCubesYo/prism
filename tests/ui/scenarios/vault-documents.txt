@@ -1,0 +1,57 @@
+# seed: demo
+plugins run plugin.prism.vault
+expect-node ".vault-item.is-active"
+click ".hub-top-acts .btn-primary"
+expect-node ".modal-card .input"
+wait 400
+type "pricing-rules"
+wait 200
+click ".modal-foot .btn-primary"
+expect-node ".modal-body .t-bad"
+expect-node ".modal-foot .btn-primary"
+shot name-taken
+type "-extra"
+wait 200
+click ".modal-foot .btn-primary"
+expect-node ".vault-item[title='02-Notes/pricing-rules-extra.md'].is-active"
+wait 400
+click ".vault-doc-head .btn:nth-child(2)"
+expect-node ".modal-card .input"
+wait 400
+key End
+type "-renamed"
+wait 200
+shot rename
+click ".modal-foot .btn-primary"
+expect-node ".vault-item[title='02-Notes/pricing-rules-extra.md-renamed.md'].is-active"
+wait 400
+click ".vault-doc-head .btn:nth-child(3)"
+expect-node ".mdl-go"
+click ".mdl-go"
+expect-no-text "02-Notes/pricing-rules-extra.md-renamed.md"
+expect-node ".vault-doc-head"
+shot after-delete
+click ".vault-item[title='02-Notes/pricing-rules.md']"
+expect-text "Prices are stored in cents"
+click ".vault-doc-head .btn"
+expect-node ".vault-ed-ta"
+click ".vault-ed-ta"
+type "STILL HERE "
+expect-text "Unsaved changes"
+click ".vault-item[title='02-Notes/migration-log.md']" right
+expect-node ".ctx-mi.is-danger"
+click ".ctx-mi.is-danger"
+expect-node ".mdl-go"
+click ".mdl-go"
+expect-no-text "02-Notes/migration-log.md"
+expect-node ".vault-ed-ta"
+expect-text "STILL HERE"
+shot other-deleted
+click ".vault-doc-head .btn-primary"
+expect-text "Saved"
+click ".vault-doc-head .btn-ghost"
+expect-text "STILL HERE"
+carly lua "tern.fs.remove('{root}/state/vaults/demo/02-Notes/pricing-rules.md')"
+expect-text "This document could not be opened"
+expect-no-text "Opening the document"
+shot vanished

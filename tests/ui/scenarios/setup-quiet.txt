@@ -1,0 +1,11 @@
+# seed: demo
+plugins run plugin.prism.open_over
+expect-node ".stat-val"
+carly lua "for _, pane in cx.session:panes() do\n    local view = if pane.block == 'prism.hub' then cx.session:view(pane.pane, { nodes = 5000, max_chars = 64000 }) else nil\n    if view and string.find(tern.json.encode(view), 'Next: ', 1, true) then\n        tern.fs.write('{root}/failures.txt', 'setup shown while models are being read\\n')\n    end\nend"
+shot while-reading
+click ".hub-nav-btn:nth-of-type(3)"
+expect-node ".tbl-row.g-providers"
+click ".hub-nav-btn:nth-of-type(1)"
+expect-node ".stat-strip"
+expect-no-text "Next: "
+expect-no-text "Set up Prism"

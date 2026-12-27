@@ -1,0 +1,18 @@
+# seed: demo
+size 1280 820
+plugins run plugin.prism.open_over
+expect-node ".run-insp"
+click ".seg-group button:nth-child(3)"
+click ".run-table > :nth-child(8)"
+expect-text "2 files to review, +5 −0"
+click ".run-events .btn:nth-child(3)"
+expect-node ".mdl-alert"
+click ".mdl-cancel"
+expect-text "2 files to review, +5 −0"
+click ".run-events .btn:nth-child(2)"
+expect-text "Math.round(amount * 0.2)"
+click ".run-events .btn-primary"
+expect-text "Applied 2 files to your checkout"
+expect-no-text "Changes to review"
+carly lua "if not tern.fs.exists('{workspace}/src/tax.ts') then tern.fs.write('{root}/failures.txt', 'src/tax.ts was not written') end"
+shot swarm-applied

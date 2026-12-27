@@ -1,0 +1,69 @@
+# seed: fresh
+plugins run plugin.prism.open_over
+expect-node ".setup-step.is-done:nth-of-type(1)"
+click ".hub-nav-btn:nth-of-type(6)"
+expect-text "No MCP servers yet"
+click ".hub-top-acts .btn:nth-of-type(1)"
+wait 400
+click ".modal-body .tile[title^=GitHub]"
+expect-node ".key-row .tag.is-warn"
+expect-node ".key-row .btn.is-disabled"
+wait 400
+shot key-step
+click ".key-row .input"
+type "ghp-not-a-real-key"
+wait 300
+shot key-typed
+click ".key-row .btn:nth-of-type(1)"
+expect-node ".key-row .tag:not(.is-warn)"
+expect-node ".key-row .btn:nth-of-type(1).is-disabled"
+wait 300
+shot key-saved
+click ".key-row .btn:nth-of-type(2)"
+wait 300
+shot key-remove
+key enter
+expect-node ".key-row .tag.is-warn"
+expect-node ".modal-foot .btn"
+wait 300
+click ".modal-foot .btn"
+wait 500
+expect-text "Key missing"
+expect-text "Add key"
+expect-no-text "ghp-not-a-real-key"
+shot key-missing
+click ".tbl-row.g-mcps .btn:nth-of-type(2)"
+expect-node ".key-row"
+wait 400
+shot server-dialog
+size 420 820
+wait 300
+shot server-dialog-narrow
+size 1280 820
+wait 300
+click ".field > .row-inline .input"
+type "SECOND_KEY"
+wait 300
+click ".field > .row-inline .btn"
+expect-node ".key-row:nth-of-type(3) .input"
+click ".key-row:nth-of-type(2) .input"
+type "first-value"
+wait 300
+click ".key-row:nth-of-type(3) .input"
+type "second-value"
+wait 300
+click ".key-row:nth-of-type(2) .btn:nth-of-type(1)"
+expect-node ".key-row:nth-of-type(2) .tag:not(.is-warn)"
+expect-node ".key-row:nth-of-type(3) .btn:not(.is-disabled)"
+wait 300
+shot second-key-kept
+wait 8000
+click ".modal-foot .btn-primary"
+expect-node ".tbl-row.g-mcps .cell-acts .btn-ghost:nth-of-type(1)"
+pause 2000
+expect-no-text "Key missing"
+wait 500
+click ".tbl-row.g-mcps .btn:nth-of-type(2)"
+expect-node ".key-row:nth-of-type(3) .tag:not(.is-warn)"
+wait 400
+shot both-saved

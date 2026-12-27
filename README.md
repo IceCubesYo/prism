@@ -4,7 +4,7 @@
 
 # Prism
 
-**Multi-AI orchestrator, 3D Swarm Studio, Vault Link Graph, and Disassembler hub built natively for [Tern](https://stencil.so/tern).**
+**Agent routing, a live view of running agents, a Markdown vault per project, and a disassembler page for [Tern](https://stencil.so/tern).**
 
 `v0.2.1` · `Built for Tern & OMP`
 
@@ -18,27 +18,30 @@
 
 ## Overview
 
-**Prism** runs right inside Tern as a native pane, sidebar, and status-bar widget with customizable keyboard shortcuts and built-in Markdown viewing and editing. Everything runs locally with no browser tabs, open ports, or extra setup.
+**Prism** is a Tern plugin for people who work with [OMP](https://omp.sh) agents. You choose which model does which kind of work, watch and steer the agents while they run, and keep project knowledge in Markdown files that new chats start with. It runs in a Tern pane, with an optional sidebar and bottom-bar widget. It needs no browser and opens no ports.
 
-Every feature is cleanly split between **per-project isolation** and **global workspace settings**:
+Prism separates what belongs to one project from what is shared:
 
 | Scope | Tabs | Storage |
 | --- | --- | --- |
-| **This Project** *(isolated per workspace)* | **Swarm** (3D Agent Network, Workspace, Table, Inspector) · **Vault** (Markdown Explorer + 60 FPS Physics Link Graph) | `~/.ai-orchestrator/vaults/<project>/` |
-| **Global** *(shared across every project)* | **Providers (OMP)** · **Routing** · **Disassembler** · **MCPs** · **Notes** · **Usage & Quotas** · **Settings & Keybinds** · **Share** | `~/.ai-orchestrator/config.json` & `~/.omp/agent/` |
+| **This Project** | **Swarm** (3D, cards, table, run details) · **Vault** (documents and link graph) | `~/.ai-orchestrator/vaults/<project>/`, `~/.ai-orchestrator/runs/` |
+| **Global** *(shared across every project)* | **Providers** · **Routing** · **Disassembler** · **MCPs** · **Notes** · **Usage** · **Settings** · **Share** | `~/.ai-orchestrator/config.json` |
 
 ---
 
 ## Highlights
 
-- **Native OMP Subagent Routing** — Every route in **Prism → Routing** syncs directly into OMP's native subagents (`scout`, `reviewer`, `security-reviewer`, `task`, `sonic`, `debugger`, `architect`, `frontend`, `reverser`, `tester`, `researcher`, `designer`, `perf`, `devops`, `data`, `writer`, `artist`, `modeler-3d`, `brainstormer`, `automator`, `translator`) with model overrides, fallback chains, thinking levels, and per-agent MCPs.
-- **Automatic Orchestration & Memory** — The model you select in OMP receives your live routing table and the project's Vault memory in every new chat and after compaction. Compaction summaries are saved to the Vault automatically.
-- **Live 3D Swarm Studio & Usage** — Streams both native OMP `task` subagents and headless worker runs live into the orbitable 3D network, Workspace, Table, Inspector, and Usage stats.
-- **Lean Direct Per-Project Vault & Link Graph** — Registers a lean 9-tool Vault MCP directly in OMP (under OMP's namespace cap) with backend-owned templates so project vaults hold only real project notes, decisions, sessions, and worker reports.
-- **Tern Disassembler Hub** — Built-in file and folder browser (`.exe`, `.dll`, `.i64`, `.idb`, `.bndb`, `.so`, `.elf`, `.wasm`), recent files, folder scanner, and synced engine controls for **IDA Pro**, **Ghidra**, **Binary Ninja**, and **Static** mode.
-- **Persistent Markdown Notes** — Full-height split `.md` workspace (read preview + monospace editor, up to 64 KB per note) automatically included in every session for your coding style, conventions, and rules.
-- **Live Account Quotas & Usage** — Tracks run history and syncs live quota bars, reset timers, plan tiers, and saved resets straight from OMP.
-- **Deep Tern Integration** — 14 customizable shortcuts synced with **Settings › Keyboard**, a toggleable sidebar panel, and an optional bottom-bar widget you can place via Tern's **Edit widgets…**.
+- **Routing for OMP subagents**: A route is a kind of task, such as coding or review, with a primary model, a fallback, an effort and MCP servers. Prism's OMP extension applies it each time a subagent starts. It does not write to OMP's `config.yml`, and your own OMP model settings, agent files and a model named in a `task` call win over routes.
+- **Rate limits and route statistics**: Each model on a route shows its runs, success rate and typical duration over the last 30 days. Subagents start with the fallback while the primary model is rate-limited; **Use anyway** clears the limit. When your fallback does better, Prism suggests swapping the two with **Swap** or **Keep**, and never swaps them by itself.
+- **Run details**: The Swarm tab lists OMP subagents and the background agents Prism starts. Each run has a **Timeline**, **Transcript**, **Changes** (as a diff), **Output** and **Prompt**, and says why it failed. **Retry** runs the same prompt again as a background agent, **Edit and retry** lets you change it first.
+- **Message and stop**: Write to a running agent, press **Stop**, or end a whole group with **Stop swarm**. This works for OMP's own subagents too.
+- **Isolated copies**: A background agent can work in a separate copy of your git repository, and you decide what to apply. See [Isolated copies](#isolated-copies).
+- **Project memory**: New OMP chats and compacted sessions start with your notes, the routes and the project's Vault. Compaction summaries are saved to the Vault.
+- **Vault**: Plain Markdown with full-text search, backlinks and a link graph (in a larger vault, of the 120 most linked documents). If a document changed on disk while you edited it, you choose between **Save mine anyway**, **Load the new version** and **Save as a copy**. Agents use the same files through nine tools (`mcp__prism_vault_*`) that brief, list, search, read, write, patch, append, rename and delete.
+- **Notes**: Rules and preferences, up to 62 KB each, for every agent, for code work, or for one route. The main conversation gets every enabled note. OMP chats and subagents get up to 8,000 characters per note and 12,000 in total, with a pointer to the file that holds the rest.
+- **Disassembler**: Find and open binaries and databases (such as `.exe`, `.dll`, `.so`, `.wasm`, `.i64`, `.bndb`), choose between **IDA Pro**, **Ghidra**, **Binary Ninja** and **Static**, and start an analysis with **+ Reverse with OMP**.
+- **Usage and quotas**: Runs, tokens and estimated cost, plus quota bars and reset times read from OMP.
+- **Tern integration**: 14 shortcuts you can change, a sidebar panel, and a bottom-bar widget.
 
 ---
 
@@ -47,21 +50,21 @@ Every feature is cleanly split between **per-project isolation** and **global wo
 <table>
   <tr>
     <td width="50%">
-      <strong>3D Swarm Studio</strong><br/>
+      <strong>Swarm in 3D</strong><br/>
       <img src="docs/screenshots/swarm-3d.png" alt="3D Swarm Studio" />
     </td>
     <td width="50%">
-      <strong>60 FPS Vault Link Graph</strong><br/>
+      <strong>Vault Link Graph</strong><br/>
       <img src="docs/screenshots/vault-graph.png" alt="Vault Link Graph" />
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <strong>Category Routing (OMP Models)</strong><br/>
+      <strong>Category Routing</strong><br/>
       <img src="docs/screenshots/routing.png" alt="Category Routing" />
     </td>
     <td width="50%">
-      <strong>Tern Disassembler + Native Browser</strong><br/>
+      <strong>Tern Disassembler</strong><br/>
       <img src="docs/screenshots/disassembler.png" alt="Tern Disassembler" />
     </td>
   </tr>
@@ -71,11 +74,13 @@ Every feature is cleanly split between **per-project isolation** and **global wo
       <img src="docs/screenshots/notes.png" alt="Persistent Notes" />
     </td>
     <td width="50%">
-      <strong>Native Tern Keybinds & Settings</strong><br/>
+      <strong>Keybinds & Settings</strong><br/>
       <img src="docs/screenshots/settings.png" alt="Settings and Keybinds" />
     </td>
   </tr>
 </table>
+
+The screenshots show an earlier version, so some labels and layouts differ.
 
 ---
 
@@ -83,7 +88,8 @@ Every feature is cleanly split between **per-project isolation** and **global wo
 
 ### Requirements
 - **[Tern](https://stencil.so/tern)** (with built-in **OMP**)
-- **Node.js 20+**
+- **Node.js 20 or newer** on your `PATH`, or set `AI_ORCHESTRATOR_NODE` to its full path. Live quotas need 22.13 or newer.
+- **git**, only for isolated copies
 
 ### Install Inside Tern (Recommended)
 
@@ -94,13 +100,15 @@ Every feature is cleanly split between **per-project isolation** and **global wo
    ```
 3. Click **`+ Install`**
 
-That's it — the first time Prism loads, it automatically sets up its MCP server, skill, and rules for **OMP** (`~/.omp/agent/`).
+When Prism loads, it adds its MCP server, skill, rules and extension to OMP. [Data and undo](#data-and-undo) lists every file. The Swarm tab then guides you through three steps: connect a model provider, choose models (**Use one model for all** or **Set routes one by one**), and run a first agent that only reads the project. **Hide setup** closes the guide, and Settings brings it back.
 
-*(Optional CLI equivalent: `tern plugin install https://github.com/IceCubesYo/prism`)*
+Prism does not pick models for you. Agents on a route without a model use OMP's default model.
+
+*(CLI equivalent: `tern plugin install https://github.com/IceCubesYo/prism`. Add `--force` to update.)*
 
 ### Optional: Add the Prism Widget to Tern's Bottom Bar
 
-Prism does not force a button onto your status bar automatically. To add the **Prism** widget with live agent counts and quick-jump buttons:
+The **Prism** widget shows how many agents are running and opens each tab. To add it:
 
 1. Open Tern's command palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and run **Edit widgets…** (or right-click the bottom bar → **Edit widgets…**).
 2. Drag **Prism** onto your widget bar.
@@ -109,13 +117,13 @@ Prism does not force a button onto your status bar automatically. To add the **P
 
 ## Keybinds
 
-All keybinds sync live with **Tern Settings › Keyboard** and **Prism → Settings**.
+Change them in **Tern Settings › Keyboard** or **Prism → Settings**.
 
 | Action | Windows / Linux | macOS |
 | --- | --- | --- |
 | **Open Prism** | `Alt+Shift+G` | `Opt+Shift+G` |
-| **Swarm & Agents (3D Studio)** | `Alt+Shift+A` | `Opt+Shift+A` |
-| **Vault & Link Graph** | `Alt+Shift+D` | `Opt+Shift+D` |
+| **Swarm & Agents** | `Alt+Shift+A` | `Opt+Shift+A` |
+| **Vault** | `Alt+Shift+D` | `Opt+Shift+D` |
 | **Providers (OMP)** | `Alt+Shift+P` | `Opt+Shift+P` |
 | **Category Routing** | `Alt+Shift+R` | `Opt+Shift+R` |
 | **Tern Disassembler** | `Alt+Shift+X` | `Opt+Shift+X` |
@@ -128,13 +136,103 @@ All keybinds sync live with **Tern Settings › Keyboard** and **Prism → Setti
 | **Quick Run Agent…** | `Alt+Shift+Q` | `Opt+Shift+Q` |
 | **Quick Search Vault…** | `Alt+Shift+S` | `Opt+Shift+S` |
 
-Inside a focused Prism pane: press `1`–`9` / `0` to jump between tabs, `r` to refresh, and `Esc` to close modals.
+Inside a focused Prism pane: press `1`–`9` / `0` to jump between tabs, `r` to refresh, and `Esc` to close dialogs. **Quick Search Vault…** opens a document by title, path or tag; **Search note text…** at the top of its list searches the full text.
+
+---
+
+## Isolated copies
+
+Turn on **Work in an isolated copy** in the **+ Run agent** dialog. The project must be a git repository.
+
+- **Copied**: committed files, your uncommitted changes, and new files that git does not ignore.
+- **Not copied**: files ignored by git, such as `node_modules` or an ignored `.env`, and the contents of submodules.
+
+When the agent is done, **Review changes** shows the diff. **Apply to project** changes all files or none, and stages nothing. If they conflict with newer changes in your project, nothing is applied and Prism names the files. **Discard** deletes the copy's changes. Branches and stashes are shared with your repository, so the ones an agent creates stay there.
+
+OMP's own subagents always work directly in your project.
+
+---
+
+## Fallbacks
+
+OMP's own subagents always use the fallback of their route. Background agents use it only when **Use the fallback model in background agents** is on in Settings. It is off by default.
+
+---
+
+## MCP servers
+
+Add a server from the **Catalog** or with **+ Custom MCP**. Adding, changing or switching on a server in **Prism → MCPs** writes it to OMP's `mcp.json` right away, and switching it off switches it off in OMP too. Deleting it also removes it from OMP, unless it was there before Prism. New OMP sessions use the change; in a running one, enter `/mcp reload`.
+
+**Find installed** takes over servers from OMP's `mcp.json` and changes nothing there. Servers from a shared config reach OMP only when you switch them on. **Update OMP** writes the enabled servers again and leaves entries you made in OMP yourself as they are.
+
+For a server you set up in OMP yourself, `mcp.json` decides: Prism shows what is in it and changes only what you change. If OMP already has a server with the name you want to add, use **Find installed** instead. **Not in OMP** means that such an entry is gone from the file, and **Replaced by OMP** that OMP uses its own browser instead of the server.
+
+If a server needs a key, the list shows **Key missing** and **Add key**. For servers started by a command, **Edit** also has the fields under **Keys**, where **Add variable** adds another name. **Save** next to a key saves only that key, and **Save server** saves everything you typed. A saved key is never shown again. Save a new custom server first, then add its keys.
+
+Assigning a server to routes hides it from the subagents of other routes, unless you turn that off in Settings.
 
 ---
 
 ## Sharing Configs
 
-Open **Prism → Share** to export or import your routing rules and MCP templates as JSON. Account credentials, tokens, and local secrets are never included in exports.
+**Prism → Share → Export…** gives you your routes with their models and instructions, MCP servers and settings as text. Notes, accounts and saved keys are not part of it, and text that looks like a secret, an email address or a file path is replaced. Read it once before you share it.
+
+**Import…** shows what would change before you confirm. New MCP servers and notes arrive switched off, and the author's instructions are taken over only if you turn that on. Your accounts and keys stay as they are.
+
+---
+
+## Data and undo
+
+Prism keeps its own data in `~/.ai-orchestrator/`:
+
+| Path | Content |
+| --- | --- |
+| `config.json`, `config.json.bak` | Routes, notes, MCP servers and settings, and the last good copy |
+| `secrets.json` | Saved keys of MCP servers |
+| `vaults/<project>/` | One folder of Markdown files per project |
+| `runs/`, `worktrees/` | Background runs and isolated copies |
+| `usage.jsonl`, `route-health.json` | Usage log and current rate limits |
+| `backups/` | Copies of files Prism changed |
+
+If `config.json` cannot be read, Prism leaves it alone, works with the last good copy and offers **Restore last good copy**.
+
+In `~/.omp/agent/` Prism writes:
+
+| Path | Content |
+| --- | --- |
+| `agents/*.md` | One agent file per specialist route, listed in `agents/.prism-managed.json`. Files you wrote or edited are left alone. |
+| `AGENTS.md` | The block between `<!-- prism:start -->` and `<!-- prism:end -->` |
+| `mcp.json` | The `prism` entry, and the servers you add or change in **Prism → MCPs** with their saved keys |
+| `extensions/prism.js` | Loads Prism's OMP extension |
+| `skills/prism/SKILL.md` | Prism's skill |
+
+Prism does not add anything to `config.yml`. Older versions did, and the first start after the update removes those model and MCP entries. The first time Prism changes an existing `AGENTS.md`, `mcp.json` or `config.yml`, it keeps a copy as `backups/<file>.before-prism.<time>`.
+
+To undo everything by hand:
+
+1. Apply or discard open isolated copies, then remove the plugin with `tern plugin remove prism`. While it is installed, it writes its files again.
+2. In `~/.omp/agent/`, delete `extensions/prism.js`, `skills/prism/`, the agent files listed in `agents/.prism-managed.json`, and that list.
+3. Delete the Prism block from `AGENTS.md`, and `prism` plus any servers you no longer want from `mcp.json`.
+4. If an older version set `task.eager: preferred` in `config.yml`, remove it if you do not want it. Prism leaves that value alone.
+5. Delete `~/.ai-orchestrator/` only if you no longer need your vaults, notes and runs.
+
+---
+
+## Development
+
+The backend source is in `core/mcp-app`:
+
+```bash
+cd core/mcp-app
+npm ci
+npm run build      # writes dist/
+npm test
+npm run test:live  # needs omp
+```
+
+Run the UI scenarios from the repository root with `node tests/ui/run.mjs` (needs `tern`). They use a headless Tern with test data. `node tests/ui/live/run.mjs` also starts real agents from the UI against a local test model, in a temporary home folder (needs `tern` and `omp`).
+
+Commit `dist/` together with source changes, because Tern installs the plugin without a build step. CI checks that both match, runs `npm test` on Linux, Windows and macOS, and type-checks the Luau files.
 
 ---
 

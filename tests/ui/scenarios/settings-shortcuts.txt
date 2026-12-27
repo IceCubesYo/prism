@@ -1,0 +1,31 @@
+# seed: demo
+plugins run plugin.prism.open_over
+expect-node ".hub-nav-cnt"
+click "[data-key='nav-settings']"
+expect-node "[data-key='kb-ub-providers']"
+click "[data-key='kb-ub-providers']"
+expect-node "[data-key='kb-u-providers']"
+click "[data-key='kb-rs-providers']"
+expect-node "[data-key='kb-k-providers']"
+click "[data-key='kb-rb-providers']"
+wait 500
+key cmd+a
+type "alt+shift+j"
+key Enter
+expect-node "[data-key='kb-tg-providers']"
+expect-text "alt+shift+j"
+shot changed
+click "[data-key='kb-rs-providers']"
+wait 800
+expect-no-text "alt+shift+j"
+click "[data-key='set-afbsw']"
+click "[data-key='set-smcpsw']"
+click "[data-key='sc-8']"
+click "[data-key='st-1200']"
+click "[data-key='sp-default']"
+click "[data-key='se-deep']"
+expect-node "[data-key='se-deep'].is-active"
+pause 1000
+carly lua "local saved = tern.json.decode(tern.fs.read('{root}/state/config.json')).settings\nlocal wanted = { autoFallback = true, strictMcpScoping = false, defaultConcurrency = 8, defaultTimeoutSeconds = 1200, defaultPermissionMode = 'default', defaultEffort = 'deep' }\nfor name, value in wanted do if saved[name] ~= value then tern.fs.write('{root}/failures.txt', name .. ' was saved as ' .. tostring(saved[name])) end end"
+click "[data-key='set-vt-imp']"
+expect-node "[data-key='vi-go'].is-disabled"

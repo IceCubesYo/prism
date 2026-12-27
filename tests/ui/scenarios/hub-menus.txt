@@ -1,0 +1,36 @@
+# seed: demo
+plugins run plugin.prism.open
+expect-node ".run-insp"
+click "[data-key='sw-m-table']"
+click "[data-key='sw-tcb-run-seed-failed']" right
+expect-node "[data-key='ctx-mi-s-retry']"
+click "[data-key='ctx-mi-s-insp']"
+expect-node "[data-key='sw-tr-run-seed-failed'].is-selected"
+click "[data-key='nav-routing']"
+expect-node "[data-key='rt-c2-coding-m']"
+click "[data-key='rt-c2-coding-m']" right
+expect-node "[data-key='ctx-mi-r-edit']"
+click "[data-key='ctx-mi-r-edit']"
+expect-node "[data-key='rte-go']:not(.is-disabled)"
+wait 300
+key Escape
+wait 500
+click "[data-key='rt-g-research']" right
+expect-node "[data-key='ctx-mi-p-rnew']"
+expect-no-text "Edit route"
+key Escape
+wait 200
+click "[data-key='hub-ti']" right
+expect-node "[data-key='ctx-mi-pip']"
+click "[data-key='ctx-mi-pip']"
+wait 800
+pip focus
+wait 500
+click "[data-key='hub-ti']" right
+expect-node "[data-key='ctx-ib-corner-tl']"
+click "[data-key='ctx-ib-corner-tl']"
+pause 1000
+wait 800
+carly lua "for _, pane in cx.session:panes() do if pane.block == 'prism.hub' and (not pane.floating or pane.focused) then tern.fs.write('{root}/failures.txt', 'Prism did not move to the corner') end end"
+expect-node ".hub-shell"
+shot top-left

@@ -1,0 +1,21 @@
+# seed: demo
+plugins run plugin.prism.open
+expect-node ".run-insp"
+plugins run plugin.prism.quick_vault
+expect-node "#pick.anchored .ck-item:nth-of-type(3)"
+shot index
+picker enter
+expect-node "#pick.anchored .ck-foot > span:nth-of-type(2):last-of-type"
+type "no such words"
+picker enter
+expect-node "#pick.anchored .ck-item:nth-of-type(1):last-of-type"
+shot no-match
+picker enter
+expect-node "#pick.anchored .ck-foot > span:nth-of-type(2):last-of-type"
+type "slowest step"
+picker enter
+expect-node "#pick.anchored .ck-item .ck-sub"
+shot matches
+picker enter
+expect-text "The tax lookup is the slowest step"
+shot opened

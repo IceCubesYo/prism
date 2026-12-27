@@ -1,0 +1,23 @@
+# seed: fresh
+plugins run plugin.prism.open_over
+expect-node ".hub-nav-cnt"
+click ".hub-nav-btn:nth-of-type(10)"
+expect-text "Share your setup"
+click ".kv-row:nth-of-type(2) .btn"
+expect-node ".modal-foot .btn-primary:not(.is-disabled)"
+wait 300
+shot first
+click ".modal-foot .btn:nth-of-type(1)"
+wait 500
+click ".hub-nav-btn:nth-of-type(9)"
+expect-text "Agents at the same time"
+click ".kv-row .seg-btn:nth-of-type(4)"
+expect-node ".kv-row .seg-btn:nth-of-type(4).is-active"
+click ".hub-nav-btn:nth-of-type(10)"
+expect-text "Share your setup"
+click ".kv-row:nth-of-type(2) .btn"
+expect-node ".modal-foot .btn-primary:not(.is-disabled)"
+wait 300
+shot second
+click ".modal-foot .btn-primary"
+expect-node ".toast"

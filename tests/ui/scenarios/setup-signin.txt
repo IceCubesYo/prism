@@ -1,0 +1,11 @@
+# seed: empty
+plugins run plugin.prism.open_over
+expect-text "Connect a model provider"
+expect-no-text "Reading providers and models from OMP"
+expect-node ".setup-step.is-next .btn-primary"
+expect-text "Sign in to a provider through OMP"
+expect-text "0 of 3 done"
+expect-no-text "Use one model for all"
+shot signin
+click ".setup-step.is-next .btn-primary"
+expect-node ".toast.warn"

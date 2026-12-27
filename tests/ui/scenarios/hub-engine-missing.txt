@@ -1,0 +1,10 @@
+# seed: demo
+# env: AI_ORCHESTRATOR_NODE={root}/no-such-node.exe
+plugins run plugin.prism.open
+expect-text "Node.js was not found"
+expect-node ".hub-body .blank .btn-primary"
+expect-no-text "live"
+shot failed
+click ".hub-body .blank .btn-primary"
+expect-text "Node.js was not found"
+expect-node ".hub-body .blank .btn-primary"

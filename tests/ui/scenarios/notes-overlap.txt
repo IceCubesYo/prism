@@ -1,0 +1,39 @@
+# seed: demo
+# slow: ai_hub_upsert_note Slowly 6000
+plugins run plugin.prism.open_over
+expect-node ".hub-nav-cnt"
+click ".hub-nav-btn:nth-of-type(7)"
+expect-text "Coding style"
+click ".vault-doc-head .btn:nth-of-type(1)"
+click ".note-ed-ta"
+type " Slowly."
+wait 300
+click ".vault-doc-head .btn-primary"
+expect-text "Saving"
+click ".note-ed-ta"
+type " Typed meanwhile."
+wait 300
+click ".note-list-item:nth-of-type(2) .note-pick-btn"
+expect-node ".vault-doc-body"
+click ".vault-doc-head .btn:nth-of-type(1)"
+click ".note-ed-ta"
+type " Quick."
+wait 300
+click ".vault-doc-head .btn-primary"
+expect-node ".vault-doc-body"
+expect-text "Quick."
+expect-text "Saving"
+shot second-saved-first
+click ".hub-nav-btn:nth-of-type(4)"
+pause 8000
+click ".hub-nav-btn:nth-of-type(7)"
+expect-text "Unsaved changes"
+expect-no-text "Saving"
+click ".note-list-item:nth-of-type(1) .note-pick-btn"
+expect-node ".note-ed-ta"
+expect-node ".vault-doc-head .btn-primary:not(.is-disabled)"
+expect-no-text "This note changed while you were editing"
+shot typed-meanwhile
+click ".vault-doc-head .btn-primary"
+expect-node ".vault-doc-body"
+expect-text "Slowly. Typed meanwhile."

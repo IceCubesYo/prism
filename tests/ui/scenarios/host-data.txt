@@ -1,0 +1,6 @@
+# seed: demo
+plugins run plugin.prism.open
+expect-node ".stat-strip"
+expect-text "Demo shop"
+expect-text "CheckoutBench"
+expect-no-text "Loading Prism"

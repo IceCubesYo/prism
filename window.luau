@@ -26,37 +26,32 @@ local COMMAND_SPECS: { CmdSpec } = {
     { id = "quick_run", title = "Quick Run Agent…", desc = "Prompt and launch a project-scoped worker inline", defaultKey = MOD .. "+q" },
     { id = "quick_vault", title = "Quick Search Vault…", desc = "Pick a note from this project's Vault", defaultKey = MOD .. "+s" },
 }
+local VERSION = "0.2.1"
+local LISTEN_MS = 120000
+local SLOW_SYNC_MS = 30000
+local MAX_PAUSE_MS = 30000
 
 local sidebarOpen = false
 local widgetTab = "project"
-local lastDisasmBackend = "auto"
-local lastMetaSyncAt = 0
-local lastWinReqSeq = (function(): number
-    local mx = 0
-    local okQ, q = pcall(tern.kv.get, "win_req_q")
-    if okQ and type(q) == "table" then
-        for _, item in q do
-            if type(item) == "table" and tonumber(item.seq) then
-                local s = tonumber(item.seq) :: number
-                if s > mx then mx = s end
-            end
-        end
-    end
-
-    local ok, req = pcall(tern.kv.get, "win_req")
-    if ok and type(req) == "table" and tonumber(req.seq) then
-        local s = tonumber(req.seq) :: number
-        if s > mx then mx = s end
-    end
-
-    return mx
-end)()
-local lastHostDrainAt = 0
-local lastSummary: any = { activeRuns = 0, totalRuns = 0, noteCount = 0, projectName = "", routesCount = 22, mcpsCount = 0, notesCount = 0, recentNotes = {}, enabledProviders = {} }
+local lastProject = ""
+local lastSummary: any = {}
+local lastEngine: any = { state = "starting" }
 local lastAgents: { any } = {}
-local lastCwd = ""
+local lastDisasmBackend = "auto"
+local lastSidebarText = ""
 local lastPaneByTab: { [number]: number } = {}
-local hubProjects: { [number]: string } = {}
+local rootByCwd: { [string]: string } = {}
+local loginPanes: { [number]: boolean } = {}
+local sentText: { [string]: string } = {}
+
+local listenHost: any = nil
+local listenRound = 0
+local listenAt = 0
+local listenPause = 1000
+local requestSeq = 0
+local statusVersion = 0
+local syncTimer: TimerHandle? = nil
+local syncDueAt = 0
 
 local function normalizeSep(p: string): string
     local s = string.gsub(p, "\\", "/")
@@ -78,62 +73,77 @@ local function parentDir(p: string): string
     return up
 end
 
-local function resolveProjectRoot(cwd: string?): string
-    if not cwd or cwd == "" then
-        return ""
-    end
-
+local function findProjectRoot(cwd: string): string
     local norm = normalizeSep(cwd)
-    local home = homeDir()
-    if norm == "" or norm == "~" or (home ~= "" and string.lower(norm) == string.lower(home)) then
+    local home = string.lower(homeDir())
+    if norm == "" or norm == "~" or string.lower(norm) == home then
         return "general"
     end
 
-    local cur = norm
+    local folder = norm
     for _ = 1, 10 do
-        if home ~= "" and string.lower(cur) == string.lower(home) then
+        if string.lower(folder) == home then
             break
         end
 
-        if tern.fs.exists(cur .. "/.git") then
-            return cur
+        if tern.fs.exists(folder .. "/.git") then
+            return folder
         end
 
-        local up = parentDir(cur)
-        if up == "" then
+        folder = parentDir(folder)
+        if folder == "" then
             break
         end
-
-        cur = up
     end
 
     return norm
 end
 
-local function isHubPane(p: any): boolean
-    return p.block == BLOCK_KIND or string.find(p.title or "", "^Prism") ~= nil or string.find(p.title or "", "^AI Hub") ~= nil
-end
-
-local function activeTab(cx: WindowCx): number?
-    local fid = cx.session:focused()
-    return if fid then cx.session:tab_of(fid) else nil
-end
-
-local function tabCwd(panes: { PaneInfo }, tab: number?): string
-    if tab == nil then
+local function resolveProjectRoot(cwd: string?): string
+    if not cwd or cwd == "" then
         return ""
     end
 
-    local remembered = lastPaneByTab[tab]
+    local known = rootByCwd[cwd]
+    if not known then
+        known = findProjectRoot(cwd)
+        rootByCwd[cwd] = known
+    end
+
+    return known
+end
+
+local function isHubPane(pane: PaneInfo): boolean
+    return pane.block == BLOCK_KIND
+end
+
+local function setsProject(pane: PaneInfo): boolean
+    if isHubPane(pane) or not pane.cwd or pane.cwd == "" then
+        return false
+    end
+
+    return pane.kind == "terminal" or pane.kind == "agent" or tern.fs.exists(resolveProjectRoot(pane.cwd) .. "/.git")
+end
+
+local function activeTab(cx: WindowCx): number?
+    local focused = cx.session:focused()
+    return if focused then cx.session:tab_of(focused) else nil
+end
+
+local function tabCwd(panes: { PaneInfo }, tab: number?): string
     local fallback = ""
-    for _, p in panes do
-        if p.tab == tab and not isHubPane(p) and p.cwd and p.cwd ~= "" then
-            if p.pane == remembered then
-                return p.cwd
+    if tab == nil then
+        return fallback
+    end
+
+    for _, pane in panes do
+        if pane.tab == tab and setsProject(pane) then
+            if pane.pane == lastPaneByTab[tab] then
+                return pane.cwd :: string
             end
 
             if fallback == "" then
-                fallback = p.cwd
+                fallback = pane.cwd :: string
             end
         end
     end
@@ -142,11 +152,11 @@ local function tabCwd(panes: { PaneInfo }, tab: number?): string
 end
 
 local function focusedCwd(cx: WindowCx): string
-    local fid = cx.session:focused()
+    local focused = cx.session:focused()
     local panes = cx.session:panes()
-    for _, p in panes do
-        if p.pane == fid and not isHubPane(p) and p.cwd and p.cwd ~= "" then
-            return p.cwd
+    for _, pane in panes do
+        if pane.pane == focused and setsProject(pane) then
+            return pane.cwd :: string
         end
     end
 
@@ -154,73 +164,63 @@ local function focusedCwd(cx: WindowCx): string
 end
 
 local function currentProject(cx: WindowCx): string
-    local proj = resolveProjectRoot(focusedCwd(cx))
-    return if proj ~= "" then proj else lastCwd
+    local project = resolveProjectRoot(focusedCwd(cx))
+    return if project ~= "" then project else lastProject
 end
 
-local function syncHubProjects(cx: WindowCx)
-    local panes = cx.session:panes()
-    for _, p in panes do
-        if isHubPane(p) and p.tab then
-            local pane = p.pane
-            local proj = resolveProjectRoot(tabCwd(panes, p.tab))
-            if proj ~= "" and proj ~= "general" and hubProjects[pane] ~= proj then
-                cx.hosts:send(nil, { action = "sync_project", pane = pane, project = proj }):next(function(res)
-                    if type(res) == "table" and res.ok then
-                        hubProjects[pane] = proj
-                    end
-                end)
-            end
-        end
-    end
+local function firstChord(chords: { string }): string
+    table.sort(chords, function(a, b)
+        return #a < #b or (#a == #b and a < b)
+    end)
+    return chords[1] or ""
 end
 
 local function collectKeybinds(cx: WindowCx): { any }
-    local okKeys, effective = pcall(function() return cx.actions:keys() end)
-    local okUser, userOverrides = pcall(function() return cx.settings:keybinds() end)
-    local byAction: { [string]: string } = {}
-    if okKeys and type(effective) == "table" then
-        for _, entry in effective do
-            if type(entry) == "table" then
-                local act = tostring(entry.action or entry.id or "")
-                local keys = entry.keys or entry.chord
-                if act ~= "" and byAction[act] == nil then
-                    if type(keys) == "string" then
-                        byAction[act] = keys
-                    elseif type(keys) == "table" and type(keys[1]) == "string" then
-                        byAction[act] = keys[1]
-                    end
-                end
-            end
+    local chordsByAction: { [string]: { string } } = {}
+    for chord, ids in cx.actions:keys() do
+        for _, id in ids do
+            chordsByAction[id] = chordsByAction[id] or {}
+            table.insert(chordsByAction[id], chord)
         end
     end
 
-    local customByAction: { [string]: string } = {}
-    if okUser and type(userOverrides) == "table" then
-        for chord, act in userOverrides do
-            if type(act) == "string" then
-                customByAction[act] = tostring(chord)
-            elseif type(act) == "table" and type(act[1]) == "string" then
-                customByAction[act[1]] = tostring(chord)
-            end
+    local overrides: { [string]: { string } } = {}
+    for chord, action in cx.settings:keybinds() do
+        for _, id in if type(action) == "table" then action else { action } do
+            overrides[id] = overrides[id] or {}
+            table.insert(overrides[id], chord)
         end
     end
 
-    local out: { any } = {}
+    local rows: { any } = {}
     for _, spec in COMMAND_SPECS do
-        local actName = "plugin.prism." .. spec.id
-        local chord = customByAction[actName] or byAction[actName] or spec.defaultKey or ""
-        local isCustom = customByAction[actName] ~= nil
-        table.insert(out, {
+        local action = "plugin.prism." .. spec.id
+        local custom = overrides[action]
+        local chord = firstChord(custom or chordsByAction[action] or {})
+        table.insert(rows, {
             id = spec.id,
             title = spec.title,
             chord = chord,
             defaultChord = spec.defaultKey or "",
-            customized = isCustom,
+            customized = custom ~= nil or chord == "",
         })
     end
 
-    return out
+    return rows
+end
+
+local function shownChord(cx: WindowCx, action: string): string
+    local found, description = pcall(function()
+        return cx.actions:describe(action)
+    end)
+    local chord = if found and type(description.keys) == "table" then description.keys[1] else nil
+    if not chord then
+        return ""
+    end
+
+    return (string.gsub(chord, "%a[%w_]*", function(word)
+        return string.upper(string.sub(word, 1, 1)) .. string.sub(word, 2)
+    end))
 end
 
 local function shortAgentName(raw: any): string
@@ -291,127 +291,54 @@ local function resolveAgentLabel(tabName: string, paneTitle: string, tabTitle: s
 end
 
 local function collectTernAgents(cx: WindowCx): { any }
-    local out: { any } = {}
-    local seen: { [number]: boolean } = {}
-    local paneById: { [number]: any } = {}
-    local tabById: { [number]: any } = {}
-
-    local tok, tabs = pcall(function() return cx.session:tabs() end)
-    if tok and type(tabs) == "table" then
-        for _, t in tabs do
-            if type(t) == "table" and t.id then
-                tabById[t.id] = t
-            end
-        end
+    local tabById: { [number]: TabInfo } = {}
+    for _, tab in cx.session:tabs() do
+        tabById[tab.id] = tab
     end
 
-    local pok, panes = pcall(function() return cx.session:panes() end)
-    if pok and type(panes) == "table" then
-        for _, p in panes do
-            if type(p) == "table" and p.pane then
-                paneById[p.pane] = p
-            end
-        end
+    local paneById: { [number]: PaneInfo } = {}
+    for _, pane in cx.session:panes() do
+        paneById[pane.pane] = pane
     end
 
-    local function tabInfoFor(paneId: number, pInfo: any): (string, string)
-        local tid = if type(pInfo) == "table" then pInfo.tab else nil
-        if tid == nil then
-            local okT, found = pcall(function() return cx.session:tab_of(paneId) end)
-            if okT then tid = found end
-        end
-
-        local t = if tid then tabById[tid] else nil
-        if type(t) == "table" then
-            return tostring(t.name or ""), tostring(t.title or "")
-        end
-
-        return "", ""
-    end
-
-    local ok, list = pcall(function() return cx.agents:list() end)
-    if ok and type(list) == "table" then
-        for _, a in list do
-            if type(a) == "table" and a.pane then
-                local rawCmd = string.lower(tostring(a.command or ""))
-                if not string.find(rawCmd, " login", 1, true) then
-                    seen[a.pane] = true
-                    local pInfo = paneById[a.pane]
-                    local cmd = shortAgentName(a.command or "omp")
-                    local cwd = tostring(a.cwd or (pInfo and pInfo.cwd) or "")
-                    local paneTitle = tostring(pInfo and pInfo.title or "")
-                    local tabName, tabTitle = tabInfoFor(a.pane, pInfo)
-                    local label = resolveAgentLabel(tabName, paneTitle, tabTitle, cwd, cmd, a.pane)
-                    local lastMsg = if type(a.last_message) == "string" then string.sub(a.last_message, 1, 600) else ""
-                    table.insert(out, {
-                        pane = a.pane,
-                        command = cmd,
-                        label = label,
-                        tabName = tabName,
-                        paneTitle = paneTitle,
-                        folder = folderNameOf(cwd),
-                        model = if type(a.model) == "string" then a.model else "",
-                        lastMessage = lastMsg,
-                        cwd = cwd,
-                        state = tostring(a.state or "idle"),
-                        focused = pInfo and pInfo.focused == true or false,
-                    })
-                end
-            end
-        end
-    end
-
-    if pok and type(panes) == "table" then
-        for _, p in panes do
-            if type(p) == "table" and p.pane and not seen[p.pane] then
-                local title = tostring(p.title or "")
-                local rawProg = string.lower(tostring(p.program or title))
-                if not string.find(title, "^Prism") and not string.find(title, "^AI Hub") and not string.find(rawProg, " login", 1, true) then
-                    local matched: string? = nil
-                    if string.find(rawProg, "omp", 1, true) then
-                        matched = "omp"
-                    end
-
-                    if matched then
-                        seen[p.pane] = true
-                        local cwd = tostring(p.cwd or "")
-                        local tabName, tabTitle = tabInfoFor(p.pane, p)
-                        local label = resolveAgentLabel(tabName, title, tabTitle, cwd, matched, p.pane)
-                        table.insert(out, {
-                            pane = p.pane,
-                            command = matched,
-                            label = label,
-                            tabName = tabName,
-                            paneTitle = title,
-                            folder = folderNameOf(cwd),
-                            model = "",
-                            lastMessage = "",
-                            cwd = cwd,
-                            state = if p.busy then "working" else "idle",
-                            focused = p.focused == true,
-                        })
-                    end
-                end
-            end
-        end
-    end
-
+    local rows: { any } = {}
     local counts: { [string]: number } = {}
-    for _, item in out do
-        local k = tostring(item.label or "")
-        counts[k] = (counts[k] or 0) + 1
-    end
-
-    local seenIdx: { [string]: number } = {}
-    for _, item in out do
-        local k = tostring(item.label or "")
-        if (counts[k] or 0) > 1 then
-            seenIdx[k] = (seenIdx[k] or 0) + 1
-            item.label = k .. " (" .. tostring(seenIdx[k]) .. ")"
+    for _, agent in cx.agents:list() do
+        if not string.find(string.lower(agent.command or ""), " login", 1, true) then
+            local pane = paneById[agent.pane]
+            local tab = if pane and pane.tab then tabById[pane.tab] else nil
+            local command = shortAgentName(agent.command or "omp")
+            local cwd = agent.cwd or ""
+            local tabName = if tab and tab.name then tab.name else ""
+            local paneTitle = if pane then pane.title else ""
+            local label = resolveAgentLabel(tabName, paneTitle, if tab then tab.title else "", cwd, command, agent.pane)
+            counts[label] = (counts[label] or 0) + 1
+            table.insert(rows, {
+                pane = agent.pane,
+                command = command,
+                label = label,
+                tabName = tabName,
+                paneTitle = paneTitle,
+                folder = folderNameOf(cwd),
+                model = agent.model or "",
+                lastMessage = string.sub(agent.last_message or "", 1, 600),
+                cwd = cwd,
+                state = agent.state or "idle",
+                focused = pane ~= nil and pane.focused == true,
+            })
         end
     end
 
-    return out
+    local numbers: { [string]: number } = {}
+    for _, row in rows do
+        local label = row.label
+        if counts[label] > 1 then
+            numbers[label] = (numbers[label] or 0) + 1
+            row.label = label .. " (" .. tostring(numbers[label]) .. ")"
+        end
+    end
+
+    return rows
 end
 
 local disasmPrefix = "disassembler"
@@ -459,205 +386,254 @@ local PANE_MENU_CMDS = {
     "copy_pane_id",
 }
 
-local function collectPaneMeta(cx: WindowCx): (any, { [string]: any })
-    local cmds: { [string]: { available: boolean, key: string } } = {}
-    for _, id in PANE_MENU_CMDS do
-        local okD, desc = pcall(function() return cx.actions:describe(id) end)
-        if okD and type(desc) == "table" then
-            local k = ""
-            if type(desc.keys) == "table" and type(desc.keys[1]) == "string" then
-                k = desc.keys[1]
-            end
-
-            cmds[id] = { available = desc.available ~= false, key = k }
-        end
-    end
-
-    local tabsById: { [number]: any } = {}
-    local okT, tabs = pcall(function() return cx.session:tabs() end)
-    if okT and type(tabs) == "table" then
-        for _, t in tabs do
-            if type(t) == "table" and t.id then
-                tabsById[t.id] = t
-            end
-        end
-    end
-
+local function collectPaneMeta(cx: WindowCx): { [string]: any }
+    local panes = cx.session:panes()
     local byPane: { [string]: any } = {}
-    local firstMeta: any = { os = tern.runtime.os, multi = false, zoomed = false, floating = false, cmds = cmds }
-    local okP, panes = pcall(function() return cx.session:panes() end)
-    if okP and type(panes) == "table" then
-        for _, p in panes do
-            if type(p) == "table" and p.pane and (p.block == BLOCK_KIND or string.find(p.title or "", "^Prism")) then
-                local tabId = p.tab
-                if tabId == nil then
-                    local okTab, tid = pcall(function() return cx.session:tab_of(p.pane) end)
-                    if okTab then tabId = tid end
-                end
-
-                local tInfo = if tabId then tabsById[tabId] else nil
-                local multi = if tInfo and tonumber(tInfo.panes) then (tonumber(tInfo.panes) :: number) > 1 else false
-                local zoomed = false
-                if tabId then
-                    local okL, lay = pcall(function() return cx.session:layout(tabId) end)
-                    if okL and type(lay) == "table" and lay.zoomed == true then
-                        zoomed = true
-                    end
-                end
-
-                local entry = {
-                    pane = p.pane,
-                    os = tern.runtime.os,
-                    multi = multi,
-                    zoomed = zoomed,
-                    floating = p.floating == true,
-                    focused = p.focused == true,
-                    cmds = cmds,
-                }
-                byPane[tostring(p.pane)] = entry
-                if firstMeta.pane == nil then
-                    firstMeta = entry
-                end
-            end
+    local hubs: { PaneInfo } = {}
+    for _, pane in panes do
+        if isHubPane(pane) then
+            table.insert(hubs, pane)
         end
     end
 
-    return firstMeta, byPane
-end
-
-local function syncMetaToHost(cx: WindowCx)
-    lastAgents = collectTernAgents(cx)
-    local kbs = collectKeybinds(cx)
-    local td = collectTernDisasm(cx)
-    local pMeta, pMetaByPane = collectPaneMeta(cx)
-    lastDisasmBackend = tostring(td.backend or "auto")
-    cx.hosts:send(nil, { action = "sync_window_meta", keybinds = kbs, ternAgents = lastAgents, ternDisasm = td, paneMeta = pMeta, paneMetaByPane = pMetaByPane })
-end
-
-local function findOpenHubPane(cx: WindowCx): (number?, boolean)
-    local okP, panes = pcall(function() return cx.session:panes() end)
-    if not okP or type(panes) ~= "table" then
-        return nil, false
+    if #hubs == 0 then
+        return byPane
     end
 
-    local parkedId: number? = nil
-    for _, p in panes do
-        if type(p) == "table" and p.pane and (p.block == BLOCK_KIND or string.find(p.title or "", "^Prism")) then
-            if p.parked == true then
-                if parkedId == nil then
-                    parkedId = p.pane
-                end
-            else
-                return p.pane, false
-            end
+    local commands: { [string]: { available: boolean, key: string } } = {}
+    for _, id in PANE_MENU_CMDS do
+        local found, description = pcall(function()
+            return cx.actions:describe(id)
+        end)
+        if found then
+            commands[id] = { available = description.available ~= false, key = (description.keys or {})[1] or "" }
         end
     end
 
-    if parkedId ~= nil then
-        return parkedId, true
+    local panesInTab: { [number]: number } = {}
+    for _, tab in cx.session:tabs() do
+        panesInTab[tab.id] = tab.panes
     end
 
-    return nil, false
+    local shownTab = activeTab(cx)
+    for _, pane in hubs do
+        local tab = pane.tab
+        local layout = if tab then cx.session:layout(tab) else nil
+        local zoomed = layout ~= nil and layout.zoomed
+        local covered = layout ~= nil and layout.zoomed and layout.focus ~= pane.pane and pane.floating ~= true
+        local project = resolveProjectRoot(tabCwd(panes, tab))
+        byPane[tostring(pane.pane)] = {
+            pane = pane.pane,
+            os = tern.runtime.os,
+            multi = tab ~= nil and (panesInTab[tab] or 1) > 1,
+            zoomed = zoomed,
+            floating = pane.floating == true,
+            focused = pane.focused == true,
+            visible = tab ~= nil and tab == shownTab and pane.parked ~= true and not covered,
+            project = if project ~= "general" then project else "",
+            cmds = commands,
+        }
+    end
+
+    return byPane
 end
 
-local function findHubForTab(cx: WindowCx, tab: number?): (number?, boolean)
-    local parkedId: number? = nil
-    for _, p in cx.session:panes() do
-        if isHubPane(p) then
-            if p.parked == true then
-                parkedId = parkedId or p.pane
-            elseif tab ~= nil and p.tab == tab then
-                return p.pane, false
-            end
-        end
+local function summaryForSidebar(): { [string]: any }
+    local model: { [string]: any } = {}
+    for key, value in lastSummary do
+        model[key] = value
     end
 
-    return parkedId, parkedId ~= nil
+    model.ternAgents = lastAgents
+    model.engine = lastEngine
+    return model
 end
 
-local function openNativeHub(cx: WindowCx, tab: string, how: How?, notePath: string?, project: string?)
-    local proj = project or currentProject(cx)
-    syncMetaToHost(cx)
-
-    local existing, isParked = findHubForTab(cx, activeTab(cx))
-    if existing and (how == nil or how == "beside") then
-        if isParked then
-            pcall(function() cx.layout:unpark(existing) end)
-            syncMetaToHost(cx)
-        else
-            cx.layout:focus(existing)
-        end
-
-        hubProjects[existing] = nil
-        cx.hosts:send(nil, { action = "navigate", pane = existing, tab = tab, project = proj, notePath = notePath or "" })
-        return
-    end
-
-    local args: { string } = { tab, proj }
-    if notePath and notePath ~= "" then
-        table.insert(args, notePath)
-    end
-
-    local pane = cx:new_block(BLOCK_KIND, args, how or "beside", { focus = true, ratio = 0.56 })
-    if pane == nil then
-        cx:toast("error", "Prism unavailable", "Reload plugins (tern plugin reload prism).")
-    end
-end
-
-local function updateSidebarModel()
+local function updateSidebar()
     if not sidebarOpen then
         return
     end
 
-    local m: { [string]: any } = {}
-    for k, v in lastSummary do m[k] = v end
-    m.ternAgents = lastAgents
-    pcall(tern.ui.update, "prism-sidebar", m)
+    local model = summaryForSidebar()
+    local text = tern.json.encode(model)
+    if text ~= lastSidebarText then
+        lastSidebarText = text
+        tern.ui.update("prism-sidebar", model)
+    end
 end
 
-local function runQuickAgent(cx: WindowCx)
-    local rawCwd = focusedCwd(cx)
-    local proj = resolveProjectRoot(rawCwd)
-    cx:prompt({
-        placeholder = "Prompt for background agent (auto-routed & Vault-scoped)…",
-        icon = "prism",
-        action = "launch",
-    }):next(function(text, _err, cx2)
-        if not text or text == "" or not cx2 then
+local function syncWindow(cx: WindowCx)
+    lastProject = currentProject(cx)
+    lastAgents = collectTernAgents(cx)
+    local panes = collectPaneMeta(cx)
+    local sections: { [string]: any } = { project = lastProject, panes = panes }
+    if next(panes) ~= nil then
+        local disasmSettings = collectTernDisasm(cx)
+        lastDisasmBackend = tostring(disasmSettings.backend or "auto")
+        sections.agents = lastAgents
+        sections.keybinds = collectKeybinds(cx)
+        sections.disasm = disasmSettings
+    end
+
+    local update: { [string]: any } = {}
+    for name, value in sections do
+        local text = tern.json.encode(value)
+        if sentText[name] ~= text then
+            sentText[name] = text
+            update[name] = value
+        end
+    end
+
+    local agentsText = tern.json.encode(lastAgents)
+    if sentText.widgetAgents ~= agentsText then
+        sentText.widgetAgents = agentsText
+        updateSidebar()
+        tern.chrome.refresh()
+    end
+
+    if next(update) == nil then
+        return
+    end
+
+    update.action = "update"
+    update.window = cx:window_key()
+    cx.hosts:send(nil, update):next(function(_answer, err)
+        if err then
+            sentText = {}
+        end
+    end)
+end
+
+local function scheduleSync(delay: number)
+    local dueAt = tern.now() + delay
+    if syncTimer then
+        if syncDueAt <= dueAt then
             return
         end
 
-        cx2:toast("info", "Launching agent…", text)
-        cx2.hosts:send(nil, { action = "quick_run", prompt = text, category = "auto", project = proj, cwd = rawCwd }):next(function(res, _e, cx3)
-            if not cx3 then return end
-            if type(res) == "table" and res.ok then
-                cx3:toast("success", "Agent started", "Open Swarm Studio (Alt+Shift+A) to watch live.")
+        syncTimer:cancel()
+    end
+
+    syncDueAt = dueAt
+    syncTimer = tern.timer(delay, function(cx)
+        syncTimer = nil
+        if cx then
+            syncWindow(cx)
+        end
+    end)
+end
+
+local function findHubForTab(cx: WindowCx, tab: number?): (number?, boolean)
+    local parked: number? = nil
+    for _, pane in cx.session:panes() do
+        if isHubPane(pane) then
+            if pane.parked == true then
+                parked = parked or pane.pane
+            elseif tab ~= nil and pane.tab == tab then
+                return pane.pane, false
+            end
+        end
+    end
+
+    return parked, parked ~= nil
+end
+
+local function openNativeHub(cx: WindowCx, tab: string, how: How?, notePath: string?, project: string?)
+    local target = project or currentProject(cx)
+    local existing, isParked = findHubForTab(cx, activeTab(cx))
+    if existing and (how == nil or how == "beside") then
+        if isParked then
+            cx.layout:unpark(existing)
+        else
+            cx.layout:focus(existing)
+        end
+
+        scheduleSync(0)
+        cx.hosts:send(nil, { action = "navigate", pane = existing, tab = tab, project = target, notePath = notePath or "" })
+        return
+    end
+
+    local args: { string } = { tab, target }
+    if notePath and notePath ~= "" then
+        table.insert(args, notePath)
+    end
+
+    if cx:new_block(BLOCK_KIND, args, how or "beside", { focus = true, ratio = 0.56 }) == nil then
+        cx:toast("error", "Prism could not open", "Run “Reload plugins” from the command palette and try again.")
+    end
+end
+
+local function retryEngine(cx: WindowCx)
+    cx.hosts:send(nil, { action = "restart_engine" }, { timeout_ms = 60000 }):next(function(answer, err, cx2)
+        if not cx2 then
+            return
+        end
+
+        if type(answer) == "table" and answer.ok then
+            cx2:toast("success", "Prism engine is running")
+        else
+            local reason = if type(answer) == "table" then answer else {}
+            cx2:toast("error", tostring(reason.error or err or "The Prism engine did not start"), reason.hint)
+        end
+    end)
+end
+
+local function runQuickAgent(cx: WindowCx)
+    local cwd = focusedCwd(cx)
+    local project = currentProject(cx)
+    cx:prompt({
+        placeholder = "What should the agent do?",
+        icon = "prism",
+        action = "launch",
+    }):next(function(text, _err, cx2)
+        if not text or not string.find(text, "%S") or not cx2 then
+            return
+        end
+
+        cx2:toast("info", "Starting agent", text)
+        cx2.hosts:send(nil, { action = "quick_run", prompt = text, category = "auto", project = project, cwd = if cwd ~= "" then cwd else nil }, { timeout_ms = 150000 }):next(function(answer, err, cx3)
+            if not cx3 then
+                return
+            end
+
+            if type(answer) == "table" and answer.ok then
+                local chord = shownChord(cx3, "plugin.prism.swarm")
+                cx3:toast("success", "Agent started", "Open Swarm & Agents" .. (if chord ~= "" then " (" .. chord .. ")" else "") .. " to follow it.")
             else
-                cx3:toast("error", "Launch failed", tostring(type(res) == "table" and res.error or "Error"))
+                cx3:toast("error", "Agent not started", tostring((type(answer) == "table" and answer.error) or err or ""))
             end
         end)
     end)
 end
 
-local function runQuickVaultSearch(cx: WindowCx)
-    local notes = if type(lastSummary.recentNotes) == "table" then lastSummary.recentNotes else {}
-    if #notes == 0 then
-        openNativeHub(cx, "vault", "beside")
-        return
-    end
+local function askVault(cx: WindowCx, message: { [string]: any }, show: (data: any, cx: WindowCx) -> ())
+    cx.hosts:send(nil, message, { timeout_ms = 60000 }):next(function(answer, err, cx2)
+        if not cx2 then
+            return
+        end
 
+        if type(answer) == "table" and answer.ok and type(answer.data) == "table" then
+            show(answer.data, cx2)
+        else
+            local reason = if type(answer) == "table" then answer else {}
+            cx2:toast("error", tostring(reason.error or err or "The vault could not be read"), reason.hint)
+        end
+    end)
+end
+
+local searchNoteText: (cx: WindowCx, project: string, query: string?) -> ()
+
+local function showMatches(cx: WindowCx, project: string, query: string, matches: { any })
     local items: { PickItem } = {}
-    for _, n in notes do
-        table.insert(items, {
-            id = tostring(n.path),
-            label = tostring(n.title or n.path),
-            detail = tostring(n.path),
-        })
+    for _, match in matches do
+        local snippet = if type(match.snippets) == "table" and match.snippets[1] then tostring(match.snippets[1].text or "") else ""
+        table.insert(items, { label = tostring(match.title or match.path) .. " · " .. tostring(match.path), detail = string.sub(string.gsub(snippet, "%s+", " "), 1, 160), path = match.path })
     end
 
+    table.insert(items, { label = if #items == 0 then "No note contains “" .. query .. "”. Search again…" else "Search again…", icon = "search" })
     cx:pick({
         items = items,
-        placeholder = "Open Vault doc in " .. tostring(lastSummary.projectName or "this project") .. "…",
+        placeholder = tostring(#matches) .. (if #matches == 1 then " note matches “" else " notes match “") .. query .. "”",
         icon = "file",
         action = "open",
     }):next(function(choice, _err, cx2)
@@ -665,51 +641,113 @@ local function runQuickVaultSearch(cx: WindowCx)
             return
         end
 
-        openNativeHub(cx2, "vault", "beside", tostring(choice.id))
+        if choice.path then
+            openNativeHub(cx2, "vault", "beside", choice.path, project)
+        else
+            searchNoteText(cx2, project, query)
+        end
+    end)
+end
+
+searchNoteText = function(cx: WindowCx, project: string, query: string?)
+    cx:prompt({
+        value = query,
+        placeholder = "Words to find in this project's notes",
+        icon = "search",
+        action = "search",
+    }):next(function(text, _err, cx2)
+        if not text or not string.find(text, "%S") or not cx2 then
+            return
+        end
+
+        askVault(cx2, { action = "vault_search", project = project, query = text }, function(data, cx3)
+            showMatches(cx3, project, text, if type(data.matches) == "table" then data.matches else {})
+        end)
+    end)
+end
+
+local function noteLabel(note: any): string
+    local label = tostring(note.title or note.path) .. " · " .. tostring(note.path)
+    if type(note.tags) == "table" then
+        for _, tag in note.tags do
+            label ..= " #" .. tostring(tag)
+        end
+    end
+
+    return label
+end
+
+local function runQuickVaultSearch(cx: WindowCx)
+    local project = currentProject(cx)
+    askVault(cx, { action = "vault_index", project = project }, function(data, cx2)
+        local items: { PickItem } = { { label = "Search note text…", icon = "search" } }
+        for _, note in data.notes do
+            table.insert(items, { label = noteLabel(note), path = note.path })
+        end
+
+        cx2:pick({
+            items = items,
+            placeholder = "Open a note from " .. tostring(data.projectName or "this project"),
+            icon = "file",
+            action = "open",
+        }):next(function(choice, _err, cx3)
+            if not choice or not cx3 then
+                return
+            end
+
+            if choice.path then
+                openNativeHub(cx3, "vault", "beside", choice.path, project)
+            else
+                searchNoteText(cx3, project, nil)
+            end
+        end)
     end)
 end
 
 local function toggleSidebar(cx: WindowCx)
     if sidebarOpen then
         sidebarOpen = false
-        pcall(tern.ui.unmount, "prism-sidebar")
+        tern.ui.unmount("prism-sidebar")
         cx:toast("info", "Prism sidebar hidden")
         return
     end
 
-    sidebarOpen = true
-    syncMetaToHost(cx)
-    local m: { [string]: any } = {}
-    for k, v in lastSummary do m[k] = v end
-    m.ternAgents = lastAgents
-    local ok, err = pcall(tern.ui.mount, "prism-sidebar", {
+    local model = summaryForSidebar()
+    local mounted, err = pcall(tern.ui.mount, "prism-sidebar", {
         ui = "sidebar",
         slot = "sidebar.panel",
-        model = m,
+        model = model,
         event = function(ev, cx2)
             if ev.key == "open_tab" then
                 openNativeHub(cx2, ev.value, "beside")
             elseif ev.key == "open_note" then
                 openNativeHub(cx2, "vault", "beside", ev.value)
             elseif ev.key == "focus_pane" then
-                local pid = tonumber(ev.value)
-                if pid then cx2.layout:focus(pid) end
+                local pane = tonumber(ev.value)
+                if pane then
+                    cx2.layout:focus(pane)
+                end
             elseif ev.key == "quick_run" then
                 runQuickAgent(cx2)
             elseif ev.key == "quick_vault" then
                 runQuickVaultSearch(cx2)
+            elseif ev.key == "engine_retry" then
+                retryEngine(cx2)
             end
         end,
         closed = function()
             sidebarOpen = false
         end,
     })
-    if not ok then
-        sidebarOpen = false
-        cx:toast("warning", "Sidebar panel", tostring(err))
-    else
-        cx:toast("info", "Prism sidebar mounted", "If Tern's sidebar is hidden, press Ctrl+Shift+\\ (Side Tabs).")
+    if not mounted then
+        cx:toast("error", "Prism sidebar could not open", tostring(err))
+        return
     end
+
+    sidebarOpen = true
+    lastSidebarText = tern.json.encode(model)
+    local chord = shownChord(cx, "toggle_sidebar")
+    cx:toast("info", "Prism sidebar shown", if chord ~= "" then "If Tern's sidebar is hidden, press " .. chord .. "." else nil)
 end
 
 for _, spec in COMMAND_SPECS do
@@ -737,267 +775,335 @@ end
 tern.command({
     id = "restart_backend",
     title = "Prism: Restart Background Engine",
-    description = "Restart the private stdio Prism engine",
+    description = "Stop the Prism engine and start it again",
     icon = "prism",
     group = "Prism",
-    run = function(cx)
-        cx.hosts:send(nil, { action = "restart_rpc" }):next(function(_r, err, cx2)
-            if not cx2 then return end
-            if err then cx2:toast("error", "Restart failed", tostring(err)) else cx2:toast("info", "Prism engine restarted") end
-        end)
-    end,
+    run = retryEngine,
 })
 
-local function executeWinRequest(cx: WindowCx, req: any)
-    local act = tostring(req.action or "")
-    local payload = tostring(req.payload or "")
+local function errorText(raw: any): string
+    local line = string.match(tostring(raw), "^([^\r\n]+)") or ""
+    local message = string.gsub(line, "^.-%.luau:%d+: ", "")
+    return (string.gsub(message, "^runtime error: ", ""))
+end
 
-    if act == "focus_pane" then
-        local pid = tonumber(payload)
-        if pid then
-            pcall(function() cx.layout:focus(pid) end)
-        end
-    elseif act == "pane_cmd" then
-        local paneStr, cmd = string.match(payload, "^([^|]+)|(.*)$")
-        if not cmd then
-            cmd = payload
-        end
+local function runPaneCommand(cx: WindowCx, pane: number, command: string)
+    if cx.session:focused() ~= pane then
+        cx.layout:focus(pane)
+    end
 
-        local pid = tonumber(paneStr)
-        if pid and cx.session:focused() ~= pid then
-            pcall(function() cx.layout:focus(pid) end)
+    if command == "focus_self" then
+        return
+    elseif command == "toggle_sidebar" then
+        toggleSidebar(cx)
+    elseif command == "quick_run" then
+        runQuickAgent(cx)
+    elseif command == "quick_vault" then
+        runQuickVaultSearch(cx)
+    elseif command == "split_right" then
+        cx.layout:split(pane, "right")
+    elseif command == "split_down" then
+        cx.layout:split(pane, "down")
+    elseif command == "park_pane" then
+        cx.layout:park(pane)
+    elseif command == "close_pane" then
+        cx.layout:close(pane)
+    elseif command == "pip" then
+        local info = cx.session:pane(pane)
+        if info and info.floating then
+            cx.layout:dock(pane)
+        else
+            cx:command("pip")
         end
-
-        if cmd == "focus_self" then
-            if pid then
-                pcall(function() cx.layout:focus(pid) end)
-            end
-        elseif cmd == "toggle_sidebar" then
-            toggleSidebar(cx)
-        elseif cmd == "quick_run" then
-            runQuickAgent(cx)
-        elseif cmd == "quick_vault" then
-            runQuickVaultSearch(cx)
-        elseif cmd == "split_right" then
-            local okS = if pid then pcall(function() cx.layout:split(pid, "right") end) else false
-            if not okS then
-                pcall(function() cx:command("split_right") end)
-            end
-        elseif cmd == "split_down" then
-            local okS = if pid then pcall(function() cx.layout:split(pid, "down") end) else false
-            if not okS then
-                pcall(function() cx:command("split_down") end)
-            end
-        elseif cmd == "park_pane" then
-            local okP = if pid then pcall(function() cx.layout:park(pid) end) else false
-            if not okP then
-                pcall(function() cx:command("park_pane") end)
-            end
-        elseif cmd == "close_pane" then
-            local okC = if pid then pcall(function() cx.layout:close(pid) end) else false
-            if not okC then
-                pcall(function() cx:command("close_pane") end)
-            end
-        elseif cmd == "pip" and pid then
-            local okP, pinfo = pcall(function() return cx.session:pane(pid) end)
-            if okP and type(pinfo) == "table" and pinfo.floating == true then
-                local okD = pcall(function() cx.layout:dock(pid) end)
-                if not okD then
-                    pcall(function() cx:command("pip") end)
-                end
-            else
-                local okF = pcall(function() cx:command("pip") end)
-                if not okF then
-                    pcall(function() cx.layout:float(pid) end)
-                end
-            end
-        elseif string.sub(cmd, 1, 9) == "pip_dock:" and pid then
-            local dir = string.sub(cmd, 10)
-            local okD = pcall(function() cx.layout:dock(pid, nil, dir :: any) end)
-            if not okD then
-                pcall(function() cx:command(cmd) end)
-            end
-        elseif string.sub(cmd, 1, 11) == "pip_corner:" and pid then
-            local corner = string.sub(cmd, 12)
-            local okC = pcall(function() cx.layout:float(pid, nil, corner :: any) end)
-            if not okC then
-                pcall(function() cx:command(cmd) end)
-            end
-        elseif cmd == "move_pane_to_tab" then
-            local okM = pcall(function() cx:command("move_pane_to_tab") end)
-            if not okM and pid then
-                pcall(function() cx.layout:move_to_new_tab(pid) end)
-            end
-        elseif cmd and cmd ~= "" then
-            local okCmd, errCmd = pcall(function() cx:command(cmd) end)
-            if not okCmd then
-                local okAct, errAct = pcall(function() cx:action(cmd) end)
-                if not okAct then
-                    tern.log.warn("pane_cmd failed:", cmd, tostring(errCmd), tostring(errAct))
-                end
-            end
-        end
-
-        lastMetaSyncAt = tern.now()
-        syncMetaToHost(cx)
-    elseif act == "open_tern_settings" then
-        pcall(function() cx:command("preferences") end)
-    elseif act == "open_disasm_file" then
-        if payload ~= "" then
-            local baseName = string.match(payload, "([^/\\]+)$") or payload
-            local okOpen, errOpen = pcall(function()
-                cx:open(payload, "beside")
-            end)
-            if okOpen then
-                cx:toast("info", "Tern Disassembler", "Opening " .. baseName)
-            else
-                cx:toast("error", "Open failed", tostring(errOpen))
-            end
-        end
-    elseif act == "set_tern_disasm" then
-        local field, rawVal = string.match(payload, "^([^|]+)|(.*)$")
-        if field and field ~= "" then
-            local val: any = rawVal
-            if rawVal == "true" then val = true elseif rawVal == "false" then val = false end
-            local key = disasmPrefix .. "." .. field
-            local okSet, errSet = pcall(function() cx.settings:set(key, val) end)
-            if okSet then
-                cx:toast("success", "Disassembler", field .. " → " .. tostring(rawVal))
-            else
-                local alt = if disasmPrefix == "disassembler" then "disasm" else "disassembler"
-                local ok2 = pcall(function() cx.settings:set(alt .. "." .. field, val) end)
-                if ok2 then
-                    disasmPrefix = alt
-                    cx:toast("success", "Disassembler", field .. " → " .. tostring(rawVal))
-                else
-                    tern.log.warn("set_tern_disasm failed:", tostring(errSet))
-                end
-            end
-
-            syncMetaToHost(cx)
-        end
-    elseif act == "rebind_key" then
-        local cmdId, curChord = string.match(payload, "^([^|]+)|(.*)$")
-        if not cmdId then
-            cmdId = payload
-            curChord = ""
-            for _, kb in collectKeybinds(cx) do
-                if kb.id == cmdId then
-                    curChord = tostring(kb.chord or "")
-                    break
-                end
-            end
-        end
-
-        if not cmdId or cmdId == "" then return end
-        local actionName = "plugin.prism." .. cmdId
-        cx:prompt({
-            value = curChord or "",
-            placeholder = "Type chord, e.g. alt+shift+g or ctrl+shift+k",
-            icon = "prism",
-            action = "bind",
-        }):next(function(newChord, _err, cx2)
-            if not newChord or newChord == "" or not cx2 then return end
-            if curChord and curChord ~= "" and curChord ~= newChord then
-                pcall(function() cx2.settings:reset(curChord) end)
-            end
-
-            local bok, berr = pcall(function() cx2.settings:bind(newChord, actionName) end)
-            if bok then
-                cx2:toast("success", "Keybind updated", cmdId .. " → " .. newChord)
-            else
-                cx2:toast("error", "Invalid shortcut", tostring(berr))
-            end
-
-            syncMetaToHost(cx2)
-        end)
-    elseif act == "unbind_key" then
-        local cmdId, curChord = string.match(payload, "^([^|]+)|(.*)$")
-        if not cmdId then
-            cmdId = payload
-            curChord = ""
-            for _, kb in collectKeybinds(cx) do
-                if kb.id == cmdId then
-                    curChord = tostring(kb.chord or "")
-                    break
-                end
-            end
-        end
-
-        if curChord and curChord ~= "" then
-            pcall(function() cx.settings:unbind(curChord) end)
-            cx:toast("info", "Unbound", tostring(cmdId))
-            syncMetaToHost(cx)
-        end
-    elseif act == "reset_key" then
-        local cmdId, curChord, defChord = string.match(payload, "^([^|]+)|([^|]*)|(.*)$")
-        if not cmdId then
-            cmdId = payload
-            curChord = ""
-            defChord = ""
-            for _, kb in collectKeybinds(cx) do
-                if kb.id == cmdId then
-                    curChord = tostring(kb.chord or "")
-                    defChord = tostring(kb.defaultChord or "")
-                    break
-                end
-            end
-        end
-
-        if curChord and curChord ~= "" then
-            pcall(function() cx.settings:reset(curChord) end)
-        end
-
-        if defChord and defChord ~= "" then
-            pcall(function() cx.settings:reset(defChord) end)
-        end
-
-        cx:toast("info", "Keybind reset", tostring(cmdId) .. " → " .. tostring(defChord))
-        syncMetaToHost(cx)
+    elseif string.sub(command, 1, 9) == "pip_dock:" then
+        cx.layout:dock(pane, nil, string.sub(command, 10) :: any)
+    elseif string.sub(command, 1, 11) == "pip_corner:" then
+        cx.layout:float(pane, nil, string.sub(command, 12) :: any)
+    elseif command ~= "" then
+        cx:action(command)
     end
 end
 
-local function applyWinReqList(cx: WindowCx, items: any)
-    if type(items) ~= "table" then
-        return
-    end
-
-    local todo: { any } = {}
-    for _, item in items do
-        if type(item) == "table" and tonumber(item.seq) then
-            local s = tonumber(item.seq) :: number
-            if s > lastWinReqSeq then
-                table.insert(todo, item)
-            end
+local function currentKeybind(cx: WindowCx, id: string): any
+    for _, row in collectKeybinds(cx) do
+        if row.id == id then
+            return row
         end
     end
 
-    table.sort(todo, function(a, b)
-        return (tonumber(a.seq) or 0) < (tonumber(b.seq) or 0)
+    return { id = id, chord = "", defaultChord = "" }
+end
+
+local function agentLabel(pane: number): string
+    for _, agent in lastAgents do
+        if agent.pane == pane then
+            return agent.label
+        end
+    end
+
+    return "Pane " .. tostring(pane)
+end
+
+local function messageAgent(cx: WindowCx, pane: number, text: string): (boolean, string)
+    local label = agentLabel(pane)
+    local asked, result = pcall(function()
+        return cx.agents:try_ask(pane, text)
     end)
+    local problem = ""
+    if not asked then
+        problem = errorText(result)
+    elseif result.status == "accepted" then
+        cx:toast("success", "Message sent", label)
+        return true, ""
+    elseif result.status == "queued" then
+        cx:toast("info", "Message waiting", label .. " gets it as soon as it is ready.")
+        return true, ""
+    elseif result.status == "busy" then
+        problem = label .. " still has a message waiting. Try again in a moment."
+    else
+        problem = "The agent in " .. label .. " has ended."
+    end
 
-    for _, item in todo do
-        local s = tonumber(item.seq) :: number
-        if s > lastWinReqSeq then
-            lastWinReqSeq = s
-            local source = tonumber(item.pane)
-            if source == nil or cx.session:pane(source) ~= nil then
-                pcall(executeWinRequest, cx, item)
-            end
-        end
+    cx:toast("warning", "Message not sent", problem)
+    return false, problem
+end
+
+local function openPath(cx: WindowCx, path: string)
+    if pcall(tern.fs.list, path) then
+        cx:open(path)
+    else
+        cx:open(path, "beside")
     end
 end
 
-local function processWinRequests(cx: WindowCx)
-    local okQ, q = pcall(tern.kv.get, "win_req_q")
-    if okQ and type(q) == "table" and #q > 0 then
-        applyWinReqList(cx, q)
+local function ompCommand(cx: WindowCx, arguments: string): string
+    local shell = string.lower(tostring(cx.settings:get("shell") or ""))
+    local program = string.match(shell, "([^/\\]+)$") or ""
+    local usesCmd = tern.runtime.os == "windows" and (program == "cmd" or string.find(program, "^cmd%.exe") ~= nil)
+    return (if usesCmd then "set NoDefaultCurrentDirectoryInExePath=1&&" else "") .. "omp" .. arguments
+end
+
+local requestHandlers: { [string]: (cx: WindowCx, payload: any, pane: number) -> () } = {}
+
+function requestHandlers.focus_pane(cx, payload)
+    local pane = tonumber(payload)
+    if pane then
+        cx.layout:focus(pane)
+    end
+end
+
+function requestHandlers.pane_cmd(cx, payload, pane)
+    runPaneCommand(cx, pane, payload)
+end
+
+function requestHandlers.message_agent(cx, payload, pane)
+    local isSent, problem = messageAgent(cx, payload.pane, payload.text)
+    cx.hosts:send(nil, { action = "pane_answer", pane = pane, ticket = payload.ticket, ok = isSent, message = problem })
+end
+
+function requestHandlers.interrupt_pane(cx, payload)
+    local pane = tonumber(payload) or 0
+    local stopped, reason = pcall(function()
+        cx.agents:interrupt(pane)
+    end)
+    if stopped then
+        cx:toast("info", "Interrupted", agentLabel(pane))
+    else
+        cx:toast("error", "Agent not interrupted", errorText(reason))
+    end
+end
+
+function requestHandlers.open_omp(cx, payload, pane)
+    if cx.layout:split(pane, "right", { command = ompCommand(cx, ""), cwd = payload.cwd }) == nil then
+        cx:toast("error", "OMP could not open", "Its pane could not be created.")
+    end
+end
+
+function requestHandlers.omp_login(cx, payload, pane)
+    local command = ompCommand(cx, " login" .. (if payload.provider ~= "" then " " .. payload.provider else ""))
+    local login = cx.layout:split(pane, "right", { command = command, cwd = payload.cwd })
+    if login then
+        loginPanes[login] = true
+    else
+        cx:toast("error", "Sign-in could not open", "Its pane could not be created.")
+    end
+end
+
+function requestHandlers.open_path(cx, payload)
+    openPath(cx, payload)
+end
+
+function requestHandlers.open_disasm_file(cx, payload)
+    openPath(cx, payload)
+end
+
+function requestHandlers.open_tern_settings(cx)
+    cx:command("preferences")
+end
+
+function requestHandlers.set_tern_disasm(cx, payload)
+    local field, text = string.match(payload, "^([^|]+)|(.*)$")
+    if not field then
         return
     end
 
-    local ok, req = pcall(tern.kv.get, "win_req")
-    if ok and type(req) == "table" and tonumber(req.seq) then
-        applyWinReqList(cx, { req })
+    local value: any = text
+    if text == "true" or text == "false" then
+        value = text == "true"
+    end
+
+    local saved, reason = pcall(function()
+        cx.settings:set(disasmPrefix .. "." .. field, value)
+    end)
+    if saved then
+        cx:toast("success", "Disassembler", field .. " → " .. tostring(text))
+    else
+        cx:toast("error", "Setting not changed", errorText(reason))
+    end
+end
+
+function requestHandlers.rebind_key(cx, payload)
+    local id = string.match(payload, "^([^|]+)") or ""
+    local bind = currentKeybind(cx, id)
+    local chord = bind.chord
+    cx:prompt({
+        value = chord,
+        placeholder = "Type a shortcut, for example alt+shift+g",
+        icon = "prism",
+        action = "bind",
+    }):next(function(newChord, _err, cx2)
+        if not newChord or newChord == "" or not cx2 then
+            return
+        end
+
+        local bound, reason = pcall(function()
+            cx2.settings:bind(newChord, "plugin.prism." .. id)
+        end)
+        if not bound then
+            cx2:toast("error", "Shortcut not changed", errorText(reason))
+            return
+        end
+
+        if chord ~= "" and chord ~= newChord then
+            cx2.settings:reset(chord)
+            if chord == bind.defaultChord then
+                cx2.settings:unbind(chord)
+            end
+        end
+
+        cx2:toast("success", "Shortcut changed", id .. " → " .. newChord)
+        scheduleSync(100)
+    end)
+end
+
+function requestHandlers.unbind_key(cx, payload)
+    local id = string.match(payload, "^([^|]+)") or ""
+    local chord = currentKeybind(cx, id).chord
+    if chord ~= "" then
+        cx.settings:unbind(chord)
+        cx:toast("info", "Shortcut removed", id)
+    end
+end
+
+function requestHandlers.reset_key(cx, payload)
+    local id = string.match(payload, "^([^|]+)") or ""
+    local bind = currentKeybind(cx, id)
+    for _, chord in { bind.chord, bind.defaultChord } do
+        if chord ~= "" then
+            cx.settings:reset(chord)
+        end
+    end
+
+    cx:toast("info", "Shortcut reset", id .. " → " .. bind.defaultChord)
+end
+
+local function runRequest(cx: WindowCx, request: any)
+    local handler = requestHandlers[request.action]
+    if not handler or cx.session:pane(request.pane) == nil then
+        return
+    end
+
+    local done, reason = pcall(handler, cx, request.payload, request.pane)
+    if not done then
+        cx:toast("error", "Prism could not do that", errorText(reason))
+    end
+end
+
+local function applyStatus(answer: any)
+    statusVersion = answer.version
+    local status = answer.status
+    if status.project ~= lastProject then
+        return
+    end
+
+    lastEngine = status.engine
+    lastSummary = if type(status.summary) == "table" then status.summary else {}
+    updateSidebar()
+    tern.chrome.refresh()
+end
+
+local listen: (cx: WindowCx) -> ()
+
+local function listenAfterPause(pause: number)
+    local round = listenRound
+    tern.timer(pause, function(cx)
+        if cx and listenRound == round then
+            syncWindow(cx)
+            listen(cx)
+        end
+    end)
+end
+
+listen = function(cx: WindowCx)
+    listenRound += 1
+    listenAt = tern.now()
+    listenHost = cx.hosts:current().id
+    local round = listenRound
+    local startedAt = listenAt
+    cx.hosts:send(nil, { action = "listen", window = cx:window_key(), after = requestSeq, have = statusVersion }, { timeout_ms = LISTEN_MS }):next(function(answer, _err, cx2)
+        if listenRound ~= round then
+            return
+        end
+
+        if type(answer) ~= "table" or answer.resync or not cx2 then
+            sentText = {}
+            local timedOut = tern.now() - startedAt >= LISTEN_MS - 1000
+            listenPause = if timedOut then 1000 else math.min(MAX_PAUSE_MS, listenPause * 2)
+            listenAfterPause(listenPause)
+            return
+        end
+
+        listenPause = 1000
+        if answer.version then
+            applyStatus(answer)
+        end
+
+        local requests: { any } = answer.requests
+        if #requests > 0 then
+            requestSeq = requests[#requests].seq
+        end
+
+        listen(cx2)
+        for _, request in requests do
+            runRequest(cx2, request)
+        end
+
+        if #requests > 0 then
+            scheduleSync(100)
+        end
+    end)
+end
+
+local function slowSync(cx: WindowCx?)
+    tern.timer(SLOW_SYNC_MS, slowSync)
+    if not cx then
+        return
+    end
+
+    rootByCwd = {}
+    syncWindow(cx)
+    if tern.now() - listenAt > LISTEN_MS + MAX_PAUSE_MS + SLOW_SYNC_MS then
+        listen(cx)
     end
 end
 
@@ -1006,116 +1112,92 @@ tern.files.button({
     title = "Open Prism",
     icon = "prism",
     run = function(files, cx)
-        local root = tostring(files and files.root or "")
-        openNativeHub(cx, "swarm", "beside", nil, if root ~= "" then resolveProjectRoot(root) else nil)
+        openNativeHub(cx, "swarm", "beside", nil, if files.root ~= "" then resolveProjectRoot(files.root) else nil)
     end,
 })
 
-local function pollWindow(cx: WindowCx?)
-    local delay = 3500
-    if cx then
-        local okH, hubPane = pcall(findOpenHubPane, cx)
-        local hasHub = okH and hubPane ~= nil
-        delay = if hasHub then 50 else 1500
-        pcall(processWinRequests, cx)
-
-        local now = tern.now()
-        if hasHub and (now - lastHostDrainAt) >= 220 then
-            lastHostDrainAt = now
-            pcall(function()
-                cx.hosts:send(nil, { action = "drain_win_reqs", after = lastWinReqSeq }, { timeout_ms = 1200 }):next(function(res, _err, cx2)
-                    if cx2 and type(res) == "table" and type(res.reqs) == "table" and #res.reqs > 0 then
-                        applyWinReqList(cx2, res.reqs)
-                    end
-                end)
-            end)
-        end
-
-        local due = (now - lastMetaSyncAt) >= 2500
-        if due then
-            lastMetaSyncAt = now
-            pcall(function()
-                local proj = currentProject(cx)
-                if proj ~= lastCwd or hasHub or sidebarOpen then
-                    lastCwd = proj
-                    syncMetaToHost(cx)
-                    syncHubProjects(cx)
-                    cx.hosts:send(nil, { action = "summary", project = proj }):next(function(data)
-                        if type(data) == "table" then
-                            lastSummary = data
-                            updateSidebarModel()
-                            tern.chrome.refresh()
-                        end
-                    end)
-                end
-            end)
-        end
-    end
-
-    tern.timer(delay, pollWindow)
+for _, name in { "float_moved", "zoom_changed", "pane_created", "pane_closed", "tab_created", "tab_closed", "agent_state" } do
+    tern.on(name, function()
+        scheduleSync(80)
+    end)
 end
 
-tern.on("float_moved", function(_ev, cx)
-    if findOpenHubPane(cx) ~= nil then
-        lastMetaSyncAt = tern.now()
-        syncMetaToHost(cx)
-    end
-end)
-
-tern.on("zoom_changed", function(_ev, cx)
-    if findOpenHubPane(cx) ~= nil then
-        lastMetaSyncAt = tern.now()
-        syncMetaToHost(cx)
-    end
-end)
-
-tern.on("pane_created", function(_ev, cx)
-    if findOpenHubPane(cx) ~= nil then
-        lastMetaSyncAt = tern.now()
-        syncMetaToHost(cx)
-    end
-end)
-
 tern.on("pane_closed", function(ev, cx)
-    hubProjects[ev.pane] = nil
-    if findOpenHubPane(cx) ~= nil then
-        lastMetaSyncAt = tern.now()
-        syncMetaToHost(cx)
+    if loginPanes[ev.pane] then
+        loginPanes[ev.pane] = nil
+        cx.hosts:send(nil, { action = "omp_login_closed" })
     end
+end)
+
+tern.on("cwd", function()
+    scheduleSync(200)
+end)
+
+tern.on("title", function()
+    scheduleSync(2000)
 end)
 
 tern.on("focus", function(ev, cx)
-    local info = cx.session:pane(ev.pane)
-    if info and not isHubPane(info) then
+    local pane = cx.session:pane(ev.pane)
+    if pane and setsProject(pane) then
         lastPaneByTab[ev.tab] = ev.pane
     end
 
-    syncHubProjects(cx)
-    local proj = currentProject(cx)
-    if proj ~= lastCwd then
-        lastCwd = proj
-        syncMetaToHost(cx)
-        cx.hosts:send(nil, { action = "summary", project = proj }):next(function(data)
-            if type(data) == "table" then
-                lastSummary = data
-                updateSidebarModel()
-                tern.chrome.refresh()
-            end
-        end)
+    if cx.hosts:current().id ~= listenHost then
+        sentText = {}
+        syncWindow(cx)
+        listen(cx)
+    else
+        scheduleSync(80)
     end
 end)
 
-local function plural(n: number, one: string, many: string): string
-    return tostring(n) .. " " .. (if n == 1 then one else many)
+local function plural(count: any, one: string, many: string): string
+    local number = tonumber(count)
+    if not number then
+        return "Unknown"
+    end
+
+    return tostring(number) .. " " .. (if number == 1 then one else many)
 end
 
 local function disasmLabel(backend: string): string
-    local b = string.lower(backend)
-    if b == "ida" then return "IDA Pro" end
-    if b == "ghidra" then return "Ghidra" end
-    if b == "binja" or b == "binaryninja" then return "Binary Ninja" end
-    if b == "static" then return "Static" end
-    return "Auto"
+    local names: { [string]: string } = { ida = "IDA Pro", ghidra = "Ghidra", binja = "Binary Ninja", binaryninja = "Binary Ninja", static = "Static" }
+    return names[string.lower(backend)] or "Auto"
+end
+
+local function liveRuns(): number
+    return if lastEngine.state == "ready" then tonumber(lastSummary.activeRuns) or 0 else 0
+end
+
+local function globalCard(card: { WidgetCardRow })
+    table.insert(card, { heading = true, text = "Workspace", label = "All projects" })
+    table.insert(card, { id = "providers", label = "Providers", text = plural(lastSummary.readyProvidersCount, "OMP account", "OMP accounts"), actions = { { id = "providers", label = "Open" } } })
+    table.insert(card, { id = "routing", label = "Routing", text = plural(lastSummary.routesCount, "route", "routes"), actions = { { id = "routing", label = "Edit" } } })
+    table.insert(card, { id = "disassembler", label = "Disassembler", text = disasmLabel(lastDisasmBackend), actions = { { id = "disassembler", label = "Open" } } })
+    table.insert(card, { id = "mcps", label = "MCPs", text = plural(lastSummary.mcpsCount, "server", "servers"), actions = { { id = "mcps", label = "Open" } } })
+    table.insert(card, { id = "notes", label = "Notes", text = plural(lastSummary.notesCount, "active note", "active notes"), actions = { { id = "notes", label = "Edit" } } })
+    table.insert(card, { id = "settings", label = "Prism", text = "v" .. VERSION, tone = "muted", actions = { { id = "settings", label = "Settings" }, { id = "share", label = "Share" } } })
+end
+
+local function projectCard(card: { WidgetCardRow })
+    local live = liveRuns()
+    local runs = plural(lastSummary.totalRuns, "run", "runs")
+    local runsText = if lastEngine.state ~= "ready" then runs else (if live > 0 then tostring(live) .. " live · " .. runs else "Idle · " .. runs)
+    table.insert(card, { heading = true, text = "This project", label = tostring(lastSummary.projectName or folderNameOf(lastProject)) })
+    table.insert(card, { id = "swarm", label = "Swarm", text = runsText, tone = if live > 0 then "accent" else "muted", actions = { { id = "swarm", label = "Open" } } })
+    local newest = if live > 0 and type(lastSummary.recentRuns) == "table" then lastSummary.recentRuns[1] else nil
+    if newest and newest.status == "running" then
+        local model = tostring(newest.model or "")
+        table.insert(card, { label = "Active", text = tostring(newest.category or "agent") .. (if model ~= "" then " · " .. model else ""), tone = "accent" })
+    end
+
+    table.insert(card, { id = "vault", label = "Vault", text = plural(lastSummary.noteCount, "doc", "docs"), actions = { { id = "vault", label = "Open" }, { id = "quick_vault", label = "Search" } } })
+    if #lastAgents > 0 then
+        table.insert(card, { id = "agents", label = "Panes", text = plural(#lastAgents, "agent pane", "agent panes"), tone = "ok", actions = { { id = "focus_agent", label = "Focus" } } })
+    end
+
+    table.insert(card, { id = "quick", label = "Quick", text = "", actions = { { id = "quick_run", label = "Run agent" }, { id = "usage", label = "Usage" }, { id = "sidebar", label = "Sidebar" } } })
 end
 
 tern.chrome.widget("hub", {
@@ -1124,21 +1206,16 @@ tern.chrome.widget("hub", {
     icon = "prism",
     styles = { "text", "ring", "bar" },
     render = function(_pane)
-        local active = tonumber(lastSummary.activeRuns) or 0
-        local total = tonumber(lastSummary.totalRuns) or 0
+        local live = liveRuns()
         local docs = tonumber(lastSummary.noteCount) or 0
-        local proj = tostring(lastSummary.projectName or "")
-        if proj == "" then proj = "Project" end
-        local providers = tonumber(lastSummary.readyProvidersCount) or 0
-        local routes = tonumber(lastSummary.routesCount) or 22
-        local mcps = tonumber(lastSummary.mcpsCount) or 0
-        local notes = tonumber(lastSummary.notesCount) or 0
-
-        local barText = "Prism"
-        if active > 0 then
-            barText = if docs > 0 then (tostring(active) .. " live · " .. plural(docs, "doc", "docs")) else ("Prism · " .. tostring(active) .. " live")
+        local failed = lastEngine.state == "failed"
+        local text = "Prism"
+        if failed then
+            text = "Prism stopped"
+        elseif live > 0 then
+            text = "Prism · " .. tostring(live) .. " live"
         elseif docs > 0 then
-            barText = "Prism · " .. plural(docs, "doc", "docs")
+            text = "Prism · " .. plural(docs, "doc", "docs")
         end
 
         local card: { WidgetCardRow } = {
@@ -1151,106 +1228,20 @@ tern.chrome.widget("hub", {
                 },
             },
         }
+        if failed then
+            table.insert(card, { id = "engine", label = "Engine", text = tostring(lastEngine.error), tone = "error", actions = { { id = "engine_retry", label = "Try again" } } })
+        end
 
         if widgetTab == "global" then
-            table.insert(card, { heading = true, text = "Workspace", label = "All projects" })
-            table.insert(card, {
-                id = "providers",
-                label = "Providers",
-                text = if providers > 0 then plural(providers, "OMP account", "OMP accounts") else "OMP linked",
-                actions = { { id = "providers", label = "Open" } },
-            })
-            table.insert(card, {
-                id = "routing",
-                label = "Routing",
-                text = plural(routes, "route", "routes"),
-                actions = { { id = "routing", label = "Edit" } },
-            })
-            table.insert(card, {
-                id = "disassembler",
-                label = "Disassembler",
-                text = disasmLabel(lastDisasmBackend),
-                actions = { { id = "disassembler", label = "Open" } },
-            })
-            table.insert(card, {
-                id = "mcps",
-                label = "MCPs",
-                text = if mcps > 0 then plural(mcps, "server", "servers") else "None",
-                tone = if mcps > 0 then nil else "muted",
-                actions = { { id = "mcps", label = "Open" } },
-            })
-            table.insert(card, {
-                id = "notes",
-                label = "Notes",
-                text = if notes > 0 then plural(notes, "active note", "active notes") else "None",
-                tone = if notes > 0 then nil else "muted",
-                actions = { { id = "notes", label = "Edit" } },
-            })
-            table.insert(card, {
-                id = "settings",
-                label = "Prism",
-                text = "v0.2.1",
-                tone = "muted",
-                actions = {
-                    { id = "settings", label = "Settings" },
-                    { id = "share", label = "Share" },
-                },
-            })
+            globalCard(card)
         else
-            table.insert(card, { heading = true, text = "This project", label = proj })
-            table.insert(card, {
-                id = "swarm",
-                label = "Swarm",
-                text = if active > 0 then (tostring(active) .. " live · " .. plural(total, "run", "runs")) else ("Idle · " .. plural(total, "run", "runs")),
-                tone = if active > 0 then "accent" else "muted",
-                actions = { { id = "swarm", label = "Open" } },
-            })
-            if type(lastSummary.recentRuns) == "table" and #lastSummary.recentRuns > 0 then
-                local top = lastSummary.recentRuns[1]
-                if type(top) == "table" and tostring(top.status or "") == "running" then
-                    local cat = tostring(top.category or "agent")
-                    local mod = tostring(top.model or "")
-                    table.insert(card, {
-                        label = "Active",
-                        text = if mod ~= "" then (cat .. " · " .. mod) else cat,
-                        tone = "accent",
-                    })
-                end
-            end
-            table.insert(card, {
-                id = "vault",
-                label = "Vault",
-                text = plural(docs, "doc", "docs"),
-                actions = {
-                    { id = "vault", label = "Open" },
-                    { id = "quick_vault", label = "Search" },
-                },
-            })
-            if #lastAgents > 0 then
-                table.insert(card, {
-                    id = "agents",
-                    label = "Panes",
-                    text = plural(#lastAgents, "agent pane", "agent panes"),
-                    tone = "ok",
-                    actions = { { id = "focus_agent", label = "Focus" } },
-                })
-            end
-            table.insert(card, {
-                id = "quick",
-                label = "Quick",
-                text = "",
-                actions = {
-                    { id = "quick_run", label = "Run agent" },
-                    { id = "usage", label = "Usage" },
-                    { id = "sidebar", label = "Sidebar" },
-                },
-            })
+            projectCard(card)
         end
 
         return {
-            text = barText,
-            tone = if active > 0 then "accent" else nil,
-            value = if active > 0 then math.min(1, active / 4) else 0,
+            text = text,
+            tone = if failed then "error" elseif live > 0 then "accent" else nil,
+            value = math.min(1, live / 4),
             command = "plugin.prism.open",
             card = card,
         }
@@ -1258,50 +1249,57 @@ tern.chrome.widget("hub", {
 })
 
 tern.chrome.status(function(_pane)
-    local active = tonumber(lastSummary.activeRuns) or 0
+    local live = liveRuns()
+    local failed = lastEngine.state == "failed"
     return {
         {
-            text = if active > 0 then (tostring(active) .. " Prism live") else "Prism",
+            text = if failed then "Prism stopped" elseif live > 0 then tostring(live) .. " Prism live" else "Prism",
             icon = "prism",
-            tone = if active > 0 then "accent" else "muted",
+            tone = if failed then "error" elseif live > 0 then "accent" else "muted",
             command = "plugin.prism.open",
         },
     }
 end)
 
 tern.on("widget_action", function(ev, cx)
-    if ev.widget ~= "hub" then return false end
+    if ev.widget ~= "hub" then
+        return false
+    end
+
     if ev.row == "tab" then
         widgetTab = if ev.act == "global" then "global" else "project"
         tern.chrome.refresh()
-        return true
     elseif ev.act == "sidebar" then
         toggleSidebar(cx)
-        return true
     elseif ev.act == "quick_run" then
         runQuickAgent(cx)
-        return true
-    elseif ev.act == "focus_agent" then
-        if #lastAgents > 0 and lastAgents[1].pane then
-            pcall(function() cx.layout:focus(lastAgents[1].pane) end)
-        end
-        return true
     elseif ev.act == "quick_vault" then
         runQuickVaultSearch(cx)
-        return true
+    elseif ev.act == "engine_retry" then
+        retryEngine(cx)
+    elseif ev.act == "focus_agent" then
+        if lastAgents[1] then
+            cx.layout:focus(lastAgents[1].pane)
+        end
+    else
+        openNativeHub(cx, ev.act, "beside")
     end
 
-    openNativeHub(cx, ev.act, "beside")
     return true
 end)
 
 tern.carly.context(function(_cx)
+    if lastEngine.state ~= "ready" then
+        return "Prism v" .. VERSION .. " is installed, but its engine is not running: " .. tostring(lastEngine.error or "starting") .. "."
+    end
+
     return string.format(
-        "Prism v0.2.1 active (OMP-linked providers + Tern Disassembler): project=%s (%d vault docs, %d active agents, %d global routes). Use plugins['prism'].open(tab) to open native Prism.",
+        "Prism v%s active (OMP-linked providers + Tern Disassembler): project=%s (%d vault docs, %d active agents, %d global routes). Use plugins['prism'].open(tab) to open native Prism.",
+        VERSION,
         tostring(lastSummary.projectName or "general"),
         tonumber(lastSummary.noteCount) or 0,
-        tonumber(lastSummary.activeRuns) or 0,
-        tonumber(lastSummary.routesCount) or 22
+        liveRuns(),
+        tonumber(lastSummary.routesCount) or 0
     )
 end)
 
@@ -1313,4 +1311,10 @@ tern.carly.export("open", {
     return true
 end)
 
-tern.timer(400, pollWindow)
+tern.timer(0, function(cx)
+    if cx then
+        syncWindow(cx)
+        listen(cx)
+    end
+end)
+tern.timer(SLOW_SYNC_MS, slowSync)

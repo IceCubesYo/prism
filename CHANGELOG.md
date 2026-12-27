@@ -2,6 +2,53 @@
 
 All notable changes to **Prism** are documented here.
 
+## Unreleased
+
+### Added
+- **Run details**: Every agent in the Swarm tab now has its transcript, its changes as a diff, its full prompt, and a plain reason when it failed. **Retry** runs it again, and **Edit and retry** lets you change the prompt, route or effort first.
+- **Message and stop agents**: Write to a running agent or stop it, including OMP's own subagents. **Stop swarm** ends a whole group.
+- **Isolated copies**: Turn on **Work in an isolated copy** and a background agent edits a separate copy of your git repository. Review the diff, then choose **Apply to project** or **Discard**. Files ignored by git are not copied.
+- **Rate limits**: Prism remembers when a model hits its usage limit and starts OMP's subagents on the route's fallback until the limit resets. **Use anyway** ends the wait. Background agents do the same when their fallback is turned on in Settings.
+- **Route statistics and swap suggestions**: Routing shows runs, success rate and typical duration per model for the last 30 days. When your fallback does better than your primary model, Prism suggests a swap. **Swap** does it, **Keep** hides the suggestion for 14 days.
+- **Guided setup**: The Swarm tab takes new users through connecting a provider, choosing models and running a first agent that only reads. One model can fill all empty routes at once.
+- **Choices when a document changed on disk**: If a Vault document changed while you edited it, you can save yours anyway, load the new version, or save a copy. Nothing is overwritten without asking.
+- **Restore settings**: If the settings file cannot be read, Prism leaves it alone, works with the last good copy and offers **Restore last good copy**.
+- **Keys for MCP servers**: Enter the keys a server needs in the MCPs tab. Servers without theirs show **Key missing** and **Add key**. A saved key is never shown again.
+- **Full-text search in Quick Search**: Choose **Search note text…** in **Quick Search Vault…** to search inside documents.
+- **Review before importing**: Importing a shared config first shows every change. New MCP servers and notes arrive switched off, and the author's instructions are left out unless you turn them on.
+- **Note map in project memory**: New chats and compacted sessions now see the titles of up to 80 notes, not just the paths of the newest 20.
+- **Link suggestions**: Saving a note that links to nothing suggests related notes, and automatic session summaries link back to the project.
+
+### Changed
+- **Your OMP settings win**: Prism no longer writes models or MCP assignments into OMP's `config.yml`. The first start removes the ones older versions wrote and keeps a backup. Your own model settings and agent files always take precedence over routes, and Routing lists what was left alone.
+- **Notes for code work reach more routes**: A note for **Code work** now reaches every route that writes or reviews code. The Notes tab lists the routes each note reaches.
+- **Exports leave out notes and hide more secrets**: Notes are no longer part of an export. More kinds of secrets in commands, addresses and instructions are recognized and replaced with a placeholder. Read an export once before you share it.
+- **No Playwright in the MCP catalog**: OMP uses its own browser and does not load that server. If you have it already, the list says **Replaced by OMP** and what to change.
+- **Fewer save reminders**: Prism makes the agent continue to save its findings at most once per session, and never in `omp -p`.
+- **Faster and quieter**: With test data, the engine answered a pane's first request in less than 0.1 seconds instead of more than 4. An open, idle pane exchanged about 2 messages per minute instead of almost 5 per second.
+
+### Fixed
+- **Fallback and effort in OMP's subagents**: Both now apply on every route, including Coding, Reading and Review.
+- **Notes in OMP's subagents**: Subagents now receive the notes for their kind of work. Before, only the main conversation did.
+- **Cut documents**: Saving a long Vault document no longer drops its end, and unsaved text can no longer end up in another document.
+- **Lost prompts and messages**: A prompt stays in the launch dialog when you close it or the agent cannot start, and a message stays in its box until the agent has it.
+- **Lost settings**: A typo in `config.json` no longer resets your routes and notes.
+- **MCP servers and OMP**: Adding, changing, switching or deleting a server in Prism now changes it in OMP right away. A server you had set up in OMP yourself is switched off there, but never deleted, and keeps every setting you did not change in Prism.
+- **MCP servers disappearing**: Assigning a server to one route no longer hides the other servers from its agent.
+- **Routes without a model**: Background agents now use OMP's default model there, like OMP's own subagents, instead of refusing to start.
+- **Vault instructions for agents**: Agents are now told the correct options of the Vault tools, so reading only part of a document no longer fails.
+- **Wrong project vault**: Subfolders of a repository use the repository's vault, and two repositories with the same folder name no longer share one.
+- **Wrong run status**: Failed subagents are no longer shown as done, and finished ones no longer as running.
+- **Endless loading without Node.js**: If Node.js is missing or too old, Prism now says so and what to do.
+- **Node.js 20**: Prism now starts on it. Live quotas need 22.13 or newer.
+- **Importing a shared config**: Routes keep their models instead of being skipped.
+- **New routes and servers**: Saving a new route or MCP server works again.
+- **Shortcuts and menus**: The number keys keep working after a tab change, a removed shortcut can be reset, and the **Corner** buttons in the context menu move the pane.
+- **Open file**: Opening a document in Tern no longer switches Prism to an empty project.
+- **Recent vault docs**: The sidebar shows the documents changed last.
+- **Very large vaults**: They open now. The list shows the 600 documents changed last, the search covers all of them, and the link graph shows the 120 most linked and says so.
+- **Empty Link Graph**: The Vault now counts Markdown links such as `[notes](notes.md)` and note filenames mentioned in the text, not only `[[wikilinks]]`. Moving a note also updates Markdown links to it.
+
 ## 0.2.1
 
 Prism is still in early development, so version numbers now start with 0. This release is newer than 1.2.0. To update, run `tern plugin install https://github.com/IceCubesYo/prism --force`.

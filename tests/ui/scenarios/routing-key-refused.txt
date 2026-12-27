@@ -1,0 +1,41 @@
+# seed: fresh
+# refuse: ai_hub_set_mcp_secret The keys are locked.
+plugins run plugin.prism.open_over
+expect-node ".setup-step.is-done:nth-of-type(1)"
+click ".hub-nav-btn:nth-of-type(4)"
+expect-text "Test a task"
+click "[aria-expanded]"
+click ".tester-box .input"
+type "fix a bug in the login code"
+wait 300
+click ".tester-box .btn"
+expect-node ".tester-result"
+shot tested
+click ".hub-nav-btn:nth-of-type(6)"
+expect-text "No MCP servers yet"
+click ".hub-top-acts .btn:nth-of-type(1)"
+wait 400
+click ".modal-body .tile[title^=GitHub]"
+expect-node ".key-row .tag.is-warn"
+wait 400
+click ".key-row .input"
+type "ghp-not-a-real-key"
+wait 6000
+click ".modal-foot .btn-primary"
+expect-node ".foot-error .notice.is-bad"
+expect-node ".key-row .btn:not(.is-disabled)"
+wait 300
+shot kept
+key escape
+wait 500
+click ".tbl-row.g-mcps .btn-ghost:nth-of-type(2)"
+expect-node ".modal-foot .btn-primary"
+wait 6000
+click ".key-row .input"
+type "ghp-not-a-real-key"
+wait 300
+click ".modal-foot .btn-primary"
+expect-node ".foot-error .notice.is-bad"
+expect-node ".key-row .btn:not(.is-disabled)"
+wait 300
+shot server-kept

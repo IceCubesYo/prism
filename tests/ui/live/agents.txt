@@ -1,0 +1,69 @@
+plugins run plugin.prism.open_over
+expect-text "Demo shop"
+click ".hub-top-acts .btn:first-child"
+expect-node ".modal-body textarea"
+click ".modal-body textarea"
+type "Count the files one by one"
+expect-node ".modal-foot .btn-primary:not(.is-disabled)"
+shot 1-launch
+click ".modal-foot .btn-primary"
+expect-text "Running"
+expect-node ".run-tabs"
+click ".run-tabs button:nth-child(2)"
+expect-text "sleep 2"
+shot 2-running
+click ".run-msg-in"
+type "Skip the README"
+key Enter
+expect-text "Message to the agent"
+expect-text "Skipping the README now."
+shot 3-message
+click ".run-acts .btn:first-child"
+expect-text "Stopped"
+shot 4-stopped
+click ".run-acts .btn:first-child"
+expect-node ".modal-body textarea"
+pause 1500
+click ".modal-body textarea"
+key Control+End
+type " Finish at once"
+wait 200
+shot 5-edit-and-retry
+click ".modal-foot .btn-primary"
+expect-node ".run-word.t-live"
+pause 8000
+expect-node ".run-word.t-ok"
+click ".run-tabs button:nth-child(4)"
+expect-text "The shop has"
+shot 6-output
+click ".hub-top-acts .btn:first-child"
+expect-node ".modal-body textarea"
+click ".modal-body textarea"
+type "Round the prices"
+wait 200
+click ".run-switch button"
+shot 7-isolated-launch
+click ".modal-foot .btn-primary"
+expect-text "1 file to review"
+carly lua "if tern.fs.exists('{workspace}/src/price.ts') then tern.fs.write('{root}/failures.txt', 'src/price.ts reached the project before Apply') end"
+click ".run-events .btn:nth-child(2)"
+expect-text "src/price.ts"
+shot 8-review
+click ".run-events .btn-primary"
+expect-no-text "to review"
+carly lua "if not tern.fs.exists('{workspace}/src/price.ts') or not string.find(tern.fs.read('{workspace}/src/price.ts'), 'Math.round', 1, true) then tern.fs.write('{root}/failures.txt', 'Apply did not write src/price.ts') end"
+shot 9-applied
+click ".hub-top-acts .btn:first-child"
+expect-node ".modal-body textarea"
+click ".modal-body textarea"
+type "Try another cart"
+wait 200
+click ".run-switch button"
+click ".modal-foot .btn-primary"
+expect-text "1 file to review"
+click ".run-events .btn:nth-child(3)"
+expect-node ".mdl-alert"
+click ".mdl-go"
+expect-text "The changes from its isolated copy were discarded."
+carly lua "if tern.fs.exists('{workspace}/src/other-cart.ts') then tern.fs.write('{root}/failures.txt', 'a discarded file is in the project') end"
+shot 10-discarded

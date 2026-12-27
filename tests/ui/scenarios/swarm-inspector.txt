@@ -1,0 +1,49 @@
+# seed: demo
+size 1280 820
+plugins run plugin.prism.open_over
+expect-node ".run-insp"
+expect-text "Failed or stopped"
+expect-node ".run-stats .stat-card:nth-child(3)"
+click ".seg-group button:nth-child(3)"
+click ".run-table > :nth-child(5)"
+expect-text "Finding price math"
+expect-text "Usage limit reached, try again in 2 hours."
+expect-node ".run-events .notice.is-bad .btn"
+shot swarm-failed
+click ".run-table > :nth-child(4)"
+expect-text "Moved from atlas-large to borealis-pro"
+expect-text "Ran on borealis-pro."
+click ".run-tabs button:nth-child(4)"
+expect-text "Tax lookup"
+shot swarm-output
+click ".run-table > :nth-child(6)"
+click ".run-tabs button:nth-child(2)"
+expect-text "Looking at the cart first."
+expect-node ".tr-tool-btn"
+expect-no-text "Edited src/cart.ts"
+click ".run-body > :nth-child(4) .tr-tool-btn"
+expect-text "Edited src/cart.ts"
+expect-text "The signature is unchanged."
+shot swarm-transcript
+click ".run-tabs button:nth-child(3)"
+expect-text "src/cart.ts"
+expect-text "filter"
+expect-node ".run-leaf"
+shot swarm-changes
+click ".run-table > :nth-child(4)"
+click ".run-tabs button:nth-child(5)"
+expect-text "END OF PROMPT"
+click ".run-acts button:nth-child(2)"
+expect-node ".modal-body textarea"
+expect-node ".modal-foot .btn-primary:not(.is-disabled)"
+shot swarm-edit-retry
+click ".modal-foot .btn:nth-child(1)"
+wait 400
+click ".hub-top-acts .btn-primary"
+expect-node ".modal-foot .btn-primary.is-disabled"
+expect-node ".route-row:nth-child(3) .chip:nth-child(6)"
+expect-node ".route-row:nth-child(4) .chip:nth-child(5)"
+expect-node ".route-row:nth-child(5) .chip:nth-child(3)"
+expect-node ".route-row:nth-child(6) .chip:nth-child(5)"
+expect-node ".route-row:nth-child(7) .chip:nth-child(3)"
+shot swarm-launch

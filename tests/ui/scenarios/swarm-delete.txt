@@ -1,0 +1,21 @@
+# seed: demo
+size 1280 820
+plugins run plugin.prism.open_over
+expect-node ".run-insp"
+click ".hub-nav-btn:nth-of-type(2)"
+expect-node ".vault-item"
+click ".vault-item" right
+expect-text "Delete document"
+click ".ctx-mi.is-danger"
+expect-node ".mdl-alert"
+shot swarm-delete-document
+click ".mdl-cancel"
+click ".hub-nav-btn:nth-of-type(7)"
+expect-node ".note-list-item"
+click ".note-list-item" right
+expect-text "Delete note"
+click ".ctx-mi.is-danger"
+expect-node ".mdl-alert"
+shot swarm-delete-note
+click ".mdl-cancel"
+expect-node ".note-list-item"

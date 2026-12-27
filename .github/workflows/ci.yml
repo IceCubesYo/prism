@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [20, 26]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: core/mcp-app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: core/mcp-app/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+  bundles:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core/mcp-app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: core/mcp-app/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - name: Committed bundles match the source
+        run: git diff --exit-code -- dist
+
+  luau:
+    runs-on: ubuntu-latest
+    env:
+      LUAU_LSP_URL: https://github.com/JohnnyMorganz/luau-lsp/releases/download/1.71.0/luau-lsp-linux-x86_64.zip
+      LUAU_LSP_SHA256: 8da6ed202c577bca5907ba40d43eb8f50c8807f427a866622c8831fdc11418c2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Install luau-lsp
+        run: |
+          curl -fsSL -o luau-lsp.zip "$LUAU_LSP_URL"
+          echo "$LUAU_LSP_SHA256  luau-lsp.zip" | sha256sum -c -
+          unzip -q luau-lsp.zip -d "$RUNNER_TEMP/luau-lsp"
+          chmod +x "$RUNNER_TEMP/luau-lsp/luau-lsp"
+      - name: Type-check
+        run: '"$RUNNER_TEMP/luau-lsp/luau-lsp" analyze --platform=standard --definitions=@tern=tests/types/tern.d.luau host.luau window.luau host/*.luau ui/*.luau'

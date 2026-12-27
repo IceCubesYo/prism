@@ -17,6 +17,7 @@ export type VNode = {
     on: { [string]: (PaneUI, PaneEvent) -> () }?,
     shortcuts: { { chord: string, action: string, label: string?, category: string?, fn: (PaneUI, PaneEvent) -> () } }?,
     debounce: number?,
+    follow: boolean?,
     children: { VNode }?,
 }
 
@@ -73,6 +74,7 @@ function dom.h(tag: string, key: string, props: { [string]: any }?, children: { 
         on = p.on,
         shortcuts = p.shortcuts,
         debounce = p.debounce,
+        follow = p.follow,
         children = children,
     }
 end
@@ -140,13 +142,14 @@ local function reconcileNode(self: Renderer, ui: PaneUI, parent: string, node: V
         m.text = node.text
     end
 
-    if node.field ~= nil then
-
-        if m.field == nil or (node.fieldStamp ~= nil and node.fieldStamp ~= m.fieldStamp) then
-            ui.field(k, node.field)
-            m.field = node.field
-            m.fieldStamp = node.fieldStamp
+    if node.field ~= nil and (m.field == nil or (node.fieldStamp ~= nil and node.fieldStamp ~= m.fieldStamp)) then
+        if node.field == m.field then
+            ui.field(k, node.field .. " ")
         end
+
+        ui.field(k, node.field)
+        m.field = node.field
+        m.fieldStamp = node.fieldStamp
     end
 
     local nextAttrs = node.attrs or {}
@@ -197,6 +200,11 @@ local function reconcileNode(self: Renderer, ui: PaneUI, parent: string, node: V
     if node.debounce and not m.bound["__debounce"] then
         ui.debounce(k, node.debounce)
         m.bound["__debounce"] = true
+    end
+
+    if node.follow and not m.bound["__follow"] then
+        ui.follow(k)
+        m.bound["__follow"] = true
     end
 
     if node.motion and not m.motionSet then
@@ -396,6 +404,11 @@ function dom.new(): Renderer
         end
 
         local h = self.handlers[ev.key]
+        if h and ev.ev == "submit" and h.input then
+            h.input(ui, ev)
+            h = self.handlers[ev.key]
+        end
+
         if h and h[ev.ev] then
             h[ev.ev](ui, ev)
             return true

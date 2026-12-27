@@ -1,0 +1,54 @@
+# seed: demo
+# answer: ai_hub_message_run {"ok":true}
+# answer: ai_hub_stop_run {"ok":true}
+# answer: ai_hub_retry_run {"result":{"run":{"runId":"run-seed-ok"}}}
+# answer: ai_hub_launch_run {"runId":"run-seed-failed"}
+size 1280 820
+plugins run plugin.prism.open_over
+expect-node ".run-insp"
+pause 4000
+expect-no-text "Next:"
+wait 8000
+click ".canvas-hud-grp button:nth-child(2)"
+wait 1500
+move 612 516
+wait 200
+click 612 516 right
+wait 300
+shot swarm-node-menu
+expect-node ".ctx-mi.is-danger"
+click ".ctx-mi.is-danger"
+expect-node ".mdl-alert"
+click ".mdl-go"
+expect-node ".toast"
+click ".seg-group button:nth-child(3)"
+click ".run-table > :nth-child(3)"
+expect-node ".run-msg-in"
+click ".run-msg-in"
+type "Report the p95"
+key Enter
+expect-no-text "Report the p95"
+type "Kept while I look elsewhere"
+click ".run-table > :nth-child(5)"
+expect-no-text "Kept while I look elsewhere"
+click ".run-table > :nth-child(3)"
+expect-text "Kept while I look elsewhere"
+click ".run-table > :nth-child(5)"
+click ".run-events .notice .btn"
+expect-text "read: README.md"
+click ".hub-top-acts .btn-primary"
+click ".modal-body textarea"
+type "Check the tax table"
+expect-node ".modal-foot .btn-primary:not(.is-disabled)"
+click ".modal-foot .btn-primary"
+pause 1000
+wait 400
+expect-text "tokens_exhausted"
+click ".input-gsearch"
+type "zzz"
+wait 300
+expect-text "No agent matches"
+shot swarm-no-match
+click ".run-stage .blank-acts .btn"
+wait 300
+expect-no-text "No agent matches"

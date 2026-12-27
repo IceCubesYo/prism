@@ -1,0 +1,26 @@
+# seed: demo
+plugins run plugin.prism.open_over
+expect-node ".hub-nav-btn"
+click ".hub-nav-btn:nth-of-type(7)"
+expect-text "Reaches the routes that write or review code: "
+expect-text "Debugging & Root Cause"
+click ".vault-doc-head .btn:nth-of-type(1)"
+click ".note-ed-ta"
+type " Typed but not saved."
+wait 300
+expect-text "Unsaved changes"
+click ".note-list-item:nth-of-type(2) .note-pick-btn"
+expect-text "Reaches every agent, on all 22 routes"
+click ".hub-nav-btn:nth-of-type(9)"
+expect-text "Running agents"
+click ".hub-nav-btn:nth-of-type(7)"
+expect-text "Unsaved changes"
+click ".note-list-item:nth-of-type(1) .note-pick-btn"
+expect-node ".note-ed-ta"
+wait 300
+shot draft-kept
+click ".vault-doc-head .btn-primary"
+expect-no-text "Unsaved changes"
+expect-text "Typed but not saved."
+expect-node ".vault-doc-body"
+shot saved

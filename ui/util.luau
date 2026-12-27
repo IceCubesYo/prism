@@ -59,6 +59,85 @@ function U.fmtDuration(ms: any): string
     return string.format("%dm %ds", m, s % 60)
 end
 
+local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
+local DAY = 86400
+local clockNow = 0
+local clockOffset = 0
+
+function U.setClock(now: number, offset: number)
+    clockNow = now
+    clockOffset = offset
+end
+
+function U.tickClock(seconds: number)
+    clockNow += seconds
+end
+
+local function daysFromDate(year: number, month: number, day: number): number
+    local shifted = if month <= 2 then year - 1 else year
+    local era = shifted // 400
+    local yearOfEra = shifted - era * 400
+    local dayOfYear = (153 * ((month + 9) % 12) + 2) // 5 + day - 1
+    return era * 146097 + yearOfEra * 365 + yearOfEra // 4 - yearOfEra // 100 + dayOfYear - 719468
+end
+
+local function dayAndMonth(days: number): (number, number)
+    local shifted = days + 719468
+    local dayOfEra = shifted % 146097
+    local yearOfEra = (dayOfEra - dayOfEra // 1460 + dayOfEra // 36524 - dayOfEra // 146096) // 365
+    local dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra // 4 - yearOfEra // 100)
+    local shiftedMonth = (5 * dayOfYear + 2) // 153
+    return dayOfYear - (153 * shiftedMonth + 2) // 5 + 1, (shiftedMonth + 2) % 12 + 1
+end
+
+function U.isoTime(iso: any): number?
+    local year, month, day, hour, minute, second = string.match(tostring(iso or ""), "^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
+    if not year then
+        return nil
+    end
+
+    local days = daysFromDate(tonumber(year) :: number, tonumber(month) :: number, tonumber(day) :: number)
+    return days * DAY + (tonumber(hour) :: number) * 3600 + (tonumber(minute) :: number) * 60 + (tonumber(second) :: number)
+end
+
+function U.runDuration(run: any): string
+    local startedAt = if run.status == "running" then U.isoTime(run.startedAt) else nil
+    if startedAt then
+        return U.fmtDuration(math.max(1, clockNow - startedAt) * 1000)
+    end
+
+    return U.fmtDuration(run.durationMs)
+end
+
+function U.timeAgo(epoch: number?): string
+    if not epoch then
+        return ""
+    end
+
+    local seconds = math.max(0, clockNow - epoch)
+    if seconds < 60 then
+        return "just now"
+    elseif seconds < 3600 then
+        return string.format("%d min ago", seconds // 60)
+    elseif seconds < 86400 then
+        return string.format("%d h ago", seconds // 3600)
+    end
+
+    return string.format("%d d ago", seconds // 86400)
+end
+
+function U.clockTime(epoch: number): string
+    local localTime = epoch + clockOffset
+    local seconds = localTime % DAY
+    local time = string.format("%02d:%02d", seconds // 3600, seconds % 3600 // 60)
+    if localTime // DAY == (clockNow + clockOffset) // DAY then
+        return time
+    end
+
+    local day, month = dayAndMonth(localTime // DAY)
+    return tostring(day) .. " " .. MONTHS[month] .. ", " .. time
+end
+
 function U.fmtUsd(n: any): string
     local v = tonumber(n) or 0
     if v <= 0 then
@@ -92,6 +171,96 @@ function U.trim(s: string?): string
     end
 
     return (string.gsub(string.gsub(s, "^%s+", ""), "%s+$", ""))
+end
+
+export type ButtonSpec = {
+    key: string,
+    label: string,
+    tone: ("primary" | "danger" | "ghost")?,
+    disabled: boolean?,
+    title: string?,
+    onClick: (PaneUI, PaneEvent) -> (),
+}
+
+function U.buttonEl(spec: ButtonSpec): dom.VNode
+    local class = "btn btn-sm"
+    if spec.tone then
+        class ..= " btn-" .. spec.tone
+    end
+
+    local attrs: { [string]: string } = {}
+    if spec.title then
+        attrs.title = spec.title
+    end
+
+    if spec.disabled then
+        class ..= " is-disabled"
+        attrs["aria-disabled"] = "true"
+        return h("button", spec.key, { class = class, text = spec.label, attrs = attrs })
+    end
+
+    return h("button", spec.key, { class = class, text = spec.label, attrs = attrs, on = { click = spec.onClick } })
+end
+
+local function buttonEls(buttons: { ButtonSpec }?): { dom.VNode }
+    local nodes: { dom.VNode } = {}
+    for _, spec in buttons or {} do
+        table.insert(nodes, U.buttonEl(spec))
+    end
+
+    return nodes
+end
+
+function U.noticeEl(key: string, tone: "info" | "plain" | "warn" | "bad", title: string, detail: string?, buttons: { ButtonSpec }?): dom.VNode
+    local text: { dom.VNode } = { h("div", key .. "-t", { class = "notice-title", text = title }) }
+    if detail and detail ~= "" then
+        table.insert(text, h("div", key .. "-d", { class = "notice-detail", text = detail }))
+    end
+
+    local kids: { dom.VNode } = { h("div", key .. "-b", { class = "notice-text" }, text) }
+    if buttons and #buttons > 0 then
+        table.insert(kids, h("div", key .. "-a", { class = "notice-acts" }, buttonEls(buttons)))
+    end
+
+    return h("div", key, { class = "notice is-" .. tone, attrs = { role = if tone == "info" or tone == "plain" then "status" else "alert" } }, kids)
+end
+
+function U.emptyEl(key: string, title: string, detail: string?, buttons: { ButtonSpec }?): dom.VNode
+    local kids: { dom.VNode } = { h("div", key .. "-t", { class = "blank-title", text = title }) }
+    if detail and detail ~= "" then
+        table.insert(kids, h("div", key .. "-d", { class = "blank-detail", text = detail }))
+    end
+
+    if buttons and #buttons > 0 then
+        table.insert(kids, h("div", key .. "-a", { class = "blank-acts" }, buttonEls(buttons)))
+    end
+
+    return h("div", key, { class = "blank" }, kids)
+end
+
+function U.loadingEl(key: string, text: string): dom.VNode
+    return h("div", key, { class = "blank", attrs = { role = "status" } }, {
+        h("div", key .. "-t", { class = "blank-detail is-loading", text = text }),
+    })
+end
+
+export type Answer = { ok: boolean, message: string, details: { id: string?, path: string?, version: string?, conflict: boolean? } }
+export type OnAnswer = (PaneUI, Answer) -> ()
+
+function U.textChunks(text: string, limit: number): { string }
+    local chunks: { string } = {}
+    local start = 1
+    while start <= #text do
+        local stop = math.min(#text, start + limit - 1)
+        while stop < #text and stop > start and bit32.band(string.byte(text, stop + 1), 0xC0) == 0x80 do
+            stop -= 1
+        end
+
+        table.insert(chunks, string.sub(text, start, stop))
+        start = stop + 1
+    end
+
+    return chunks
 end
 
 local ARRAY_TAG = {}
@@ -214,12 +383,12 @@ function U.switchEl(key: string, on: boolean, onClick: (PaneUI, PaneEvent) -> ()
     })
 end
 
-function U.modalEl(key: string, title: string, sub: string, bodyNodes: { dom.VNode }, footNodes: { dom.VNode }, onClose: (PaneUI, PaneEvent) -> (), closing: boolean?, cardClass: string?): dom.VNode
+function U.modalEl(key: string, title: string, sub: string, bodyNodes: { dom.VNode }, footNodes: { dom.VNode }, onClose: (PaneUI, PaneEvent) -> (), closing: boolean?, cardClass: string?, focusKey: string?): dom.VNode
     local scrimCls = if closing then "modal-scrim is-leaving" else "modal-scrim is-entering"
     local cCls = if cardClass and cardClass ~= "" then ("modal-card " .. cardClass) else "modal-card"
     return h("div", key .. "-scrim", {
         class = scrimCls,
-        layer = { tier = "modal", trap = "modal" },
+        layer = { tier = "modal", trap = "modal", focus = focusKey },
         on = {
             click = function(u, ev)
                 if ev.target == key .. "-scrim" then
@@ -243,7 +412,7 @@ function U.modalEl(key: string, title: string, sub: string, bodyNodes: { dom.VNo
     })
 end
 
-function U.fieldEl(key: string, label: string, val: string, stamp: number, placeholder: string, onInput: (string) -> (), opts: { multiline: boolean?, mono: boolean?, password: boolean?, hint: string? }?): dom.VNode
+function U.fieldEl(key: string, label: string, val: string, stamp: number, placeholder: string, onInput: (string, PaneUI) -> (), opts: { multiline: boolean?, mono: boolean?, password: boolean?, hint: string? }?): dom.VNode
     local o = opts or {}
     local tag = if o.multiline then "textarea" else "input"
     local cls = (if o.multiline then "textarea" else "input") .. (if o.mono then " mono" else "")
@@ -259,10 +428,9 @@ function U.fieldEl(key: string, label: string, val: string, stamp: number, place
             field = val,
             fieldStamp = stamp,
             attrs = attrs,
-            debounce = 60,
             on = {
-                input = function(_u, ev)
-                    onInput(ev.value or "")
+                input = function(u, ev)
+                    onInput(ev.value or "", u)
                 end,
             },
         }),

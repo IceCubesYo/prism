@@ -1,0 +1,26 @@
+# seed: demo
+# ui: host-probe
+# slow: vault_save migration-log 6000
+carly lua "local other = '{root}/work/other'\ntern.fs.mkdir(other .. '/.git')\ntern.fs.mkdir('{root}/state/vaults/other/02-Notes')\ntern.fs.write('{root}/state/vaults/other/02-Notes/pricing-rules.md', '# Other prices\\n')\nlocal run = tern.json.decode(tern.fs.read('{root}/state/runs/run-seed-ok.json'))\nrun.id = 'run-other'\nrun.project = 'other'\nrun.cwd = other\ntern.fs.write('{root}/state/runs/run-other.json', tern.json.encode(run))"
+plugins run plugin.prism.open
+expect-node ".probe.is-loaded"
+expect-text "project=demo"
+expect-text "visible=true"
+click ".do-read"
+expect-text "note=02-Notes/pricing-rules.md chosen=02-Notes/pricing-rules.md;"
+click ".do-watch"
+expect-text "shown=transcript"
+click ".do-edit"
+expect-text "versioned=true"
+click ".do-save"
+carly lua "for _, pane in cx.session:panes() do if pane.kind == 'terminal' then cx:run(pane.pane, 'cd {root}/work/other\\r') end end"
+pause 4000
+expect-text "project=demo editing=demo"
+expect-text "answer=vault_note-1 ok=true"
+expect-text "lines=905 end=true versioned=true"
+click ".do-close"
+expect-text "project=other"
+expect-text "chosen=;"
+expect-text "view of=run-other shown=transcript"
+expect-text "selected=run-other detail=run-other"
+shot other

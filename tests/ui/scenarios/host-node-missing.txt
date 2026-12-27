@@ -1,0 +1,9 @@
+# seed: demo
+# env: AI_ORCHESTRATOR_NODE={root}/no-such-node.exe
+tabs vertical
+plugins run plugin.prism.toggle_sidebar
+plugins run plugin.prism.open
+expect-node ".sb-engine .sb-btn"
+expect-text "Node.js was not found"
+expect-no-text "Loading Prism"
+shot sidebar

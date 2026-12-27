@@ -1,0 +1,22 @@
+# seed: demo
+plugins run plugin.prism.vault
+expect-node ".vault-item.is-active"
+click ".vault-list-top .input"
+type "slowest step"
+expect-text "No document matches"
+key Enter
+expect-text "1 match"
+expect-text "The tax lookup is the slowest step"
+shot results
+type " nowhere"
+expect-no-text "1 match"
+key Enter
+expect-text "Nothing found for “slowest step nowhere”"
+shot nothing
+click ".vault-items .btn-ghost"
+expect-text "Migration log"
+expect-no-text "nowhere"
+click ".vault-list-top .input"
+type "decisions"
+expect-no-text "Migration log"
+expect-text "Store prices in cents"

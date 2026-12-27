@@ -1,0 +1,23 @@
+# seed: fresh
+plugins run plugin.prism.open_over
+expect-node ".setup-step.is-done:nth-of-type(1)"
+expect-text "Connected: "
+expect-text "1 of 3 done"
+shot models-step
+click ".setup-step.is-next .btn-primary"
+expect-node ".modal-foot .btn-primary.is-disabled"
+click ".modal-body .field:nth-of-type(2) .chip:nth-of-type(1)"
+expect-node ".modal-foot .btn-primary:not(.is-disabled)"
+wait 300
+shot one-model
+click ".modal-foot .btn-primary"
+expect-node ".setup-step.is-done:nth-of-type(2)"
+expect-node ".setup-step.is-next:nth-of-type(3)"
+expect-text "All 22 routes have a model."
+expect-text "2 of 3 done"
+wait 300
+shot first-task-step
+click ".setup-step.is-next .btn-primary"
+expect-node ".modal-foot .btn-primary"
+wait 300
+shot first-task

@@ -1,0 +1,18 @@
+# seed: demo
+tabs vertical
+carly lua "tern.fs.write('{root}/state/vaults/demo/02-Notes/long.md', '# Long document\\n\\n' .. string.rep('One more line of the long document.\\n\\n', 6000))"
+plugins run plugin.prism.toggle_sidebar
+plugins run plugin.prism.vault
+expect-node ".vault-item[title='02-Notes/long.md']"
+expect-node "[data-key='sb-note-1'][title='02-Notes/long.md']"
+click ".vault-item[title='02-Notes/long.md']"
+expect-node "[data-key='vt-cut-open']"
+click "[data-key='vt-cut-open']"
+pause 3000
+wait 500
+expect-text "Showing the first"
+expect-text "Demo shop"
+expect-node ".vault-item[title='04-Decisions/use-cents.md']"
+shot file-beside
+click "[data-key='vt-cut-edit']"
+expect-node ".vault-ed-ta"

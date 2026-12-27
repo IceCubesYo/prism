@@ -156,3 +156,30 @@
     font-size: 11px;
     color: var(--t3);
 }
+
+.sb-dim.is-stale {
+    opacity: 0.55;
+}
+
+.sb-engine {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 5px 5px 8px;
+    border: 1px solid var(--l2);
+    border-radius: var(--r-chip);
+    color: var(--bad-ink);
+    font-size: 11.5px;
+}
+
+.sb-engine-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sb-engine .sb-btn {
+    flex: none;
+}

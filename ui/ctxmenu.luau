@@ -1,5 +1,7 @@
 local dom = require("dom")
 local U = require("util")
+local inspector = require("run_inspector")
+local global = require("view_global")
 local h = dom.h
 
 local M = {}
@@ -89,7 +91,7 @@ local function lookupPrismKey(model: any, cmdId: string, fallback: string): stri
     return formatChord(fallback, osName)
 end
 
-function M.resolveTarget(st: any, rawTarget: string?, rawValue: string?): any
+function M.resolveTarget(st: any, rawTarget: string?, rawValue: string?, parentOf: (string) -> string?): any
     local t = tostring(rawTarget or "")
     local val = tostring(rawValue or "")
     if t == "sw-3d-canvas" then
@@ -97,8 +99,9 @@ function M.resolveTarget(st: any, rawTarget: string?, rawValue: string?): any
         if string.sub(hit, 1, 5) == "tern:" then
             return { kind = "tern-agent", pane = string.sub(hit, 6) }
         elseif string.sub(hit, 1, 4) == "run:" then
-            local rid = string.sub(hit, 5)
-            return { kind = "swarm-3d-run", runId = rid }
+            return { kind = "run", runId = string.sub(hit, 5) }
+        elseif string.sub(hit, 1, 6) == "swarm:" then
+            return { kind = "swarm", swarmId = string.sub(hit, 7) }
         end
 
         return { kind = "swarm-3d" }
@@ -109,54 +112,16 @@ function M.resolveTarget(st: any, rawTarget: string?, rawValue: string?): any
         return { kind = "tern-agent", pane = tap }
     end
 
-    if t == "" or type(st.ctxTargets) ~= "table" then
-        return nil
-    end
-
-    if st.ctxTargets[t] then
-        return st.ctxTargets[t]
-    end
-
-    local vn = string.match(t, "^vt%-n[tp]?%-(.+)$")
-    if vn and st.ctxTargets["vt-n-" .. vn] then
-        return st.ctxTargets["vt-n-" .. vn]
-    end
-
-    local vf = string.match(t, "^vt%-ft[ts]?%-(.+)$")
-    if vf and st.ctxTargets["vt-ft-" .. vf] then
-        return st.ctxTargets["vt-ft-" .. vf]
-    end
-
-    local swc = string.match(t, "^sw%-c[a-z]+%-(.+)$")
-    if swc and st.ctxTargets["sw-run-" .. swc] then
-        return st.ctxTargets["sw-run-" .. swc]
-    end
-
-    local swt = string.match(t, "^sw%-t[a-z0-9]+%-(.+)$")
-    if swt and st.ctxTargets["sw-run-" .. swt] then
-        return st.ctxTargets["sw-run-" .. swt]
-    end
-
-    local nt = string.match(t, "^nt%-[a-z]+%-(.+)$")
-    if nt and st.ctxTargets["nt-row-" .. nt] then
-        return st.ctxTargets["nt-row-" .. nt]
-    end
-
-    local rt = string.match(t, "^rt%-[a-z0-9]+%-(.+)$")
-    if rt and st.ctxTargets["rt-r-" .. rt] then
-        return st.ctxTargets["rt-r-" .. rt]
-    end
-
-    local mc = string.match(t, "^mcp%-[a-z0-9]+%-(.+)$")
-    if mc and st.ctxTargets["mcp-r-" .. mc] then
-        return st.ctxTargets["mcp-r-" .. mc]
-    end
-
     if t == "vt-graph-canvas" then
         return { kind = "vault-graph" }
     end
 
-    return nil
+    local key: string? = t
+    while key and not st.ctxTargets[key] do
+        key = parentOf(key)
+    end
+
+    return if key then st.ctxTargets[key] else nil
 end
 
 local function closeAndRun(st: any, actions: any, fn: (PaneUI) -> ()): (PaneUI) -> ()
@@ -167,12 +132,20 @@ local function closeAndRun(st: any, actions: any, fn: (PaneUI) -> ()): (PaneUI) 
     end
 end
 
+local function askFirst(st: any, actions: any, question: any, onConfirm: (PaneUI) -> ()): (PaneUI) -> ()
+    return function(u: PaneUI)
+        st.ctxMenu = { onConfirm = onConfirm }
+        actions.redraw(u)
+        u.confirm("ctx-ask", question)
+    end
+end
+
 local function buildRows(st: any, snap: any, model: any, actions: any): { any }
     local cm = st.ctxMenu
     local tgt = cm and cm.target
     local rows: { any } = {}
 
-    local function addItem(id: string, icon: string, label: string, keys: string?, fn: (PaneUI) -> (), opts: { danger: boolean?, disabled: boolean? }?)
+    local function addItem(id: string, icon: string, label: string, keys: string?, fn: (PaneUI) -> (), opts: { danger: boolean?, disabled: boolean?, question: any? }?)
         table.insert(rows, {
             kind = "item",
             id = id,
@@ -181,8 +154,68 @@ local function buildRows(st: any, snap: any, model: any, actions: any): { any }
             keys = keys or "",
             danger = opts and opts.danger == true or false,
             disabled = opts and opts.disabled == true or false,
-            fn = fn,
+            fn = if opts and opts.question then askFirst(st, actions, opts.question, fn) else closeAndRun(st, actions, fn),
         })
+    end
+
+    local function addSwarmRows(swarm: any)
+        if swarm.status == "running" then
+            addItem("g-stop", "stop", "Stop swarm", "", function(u)
+                inspector.stopSwarm(u, st, snap, actions, swarm)
+            end, { danger = true, disabled = inspector.isBusy(st, inspector.swarmKey(swarm)), question = inspector.stopSwarmQuestion(swarm) })
+        end
+    end
+
+    local function addRunRows(run: any)
+        local rid = tostring(run.id)
+        local busy = inspector.isBusy(st, inspector.runKey(run))
+        if st.selectedRunId ~= rid or st.selectedTernPane ~= nil then
+            addItem("s-insp", "eye", "Show this agent", "", function(u)
+                actions.selectRun(u, rid)
+            end)
+        end
+
+        local worktree = if type(run.worktree) == "table" then run.worktree else {}
+        if worktree.canApply then
+            addItem("s-apply", "check", "Apply changes to project", "", function(u)
+                inspector.applyRun(u, st, snap, actions, run)
+            end, { disabled = busy })
+        end
+
+        if worktree.canDiscard then
+            addItem("s-discard", "trash", if worktree.canApply then "Discard changes" else "Discard isolated copy", "", function(u)
+                inspector.discardRun(u, st, snap, actions, run)
+            end, { danger = true, disabled = busy, question = inspector.discardQuestion(run) })
+        end
+
+        if run.canRetry then
+            addItem("s-retry", "play", "Retry", "", function(u)
+                inspector.retryRun(u, st, snap, actions, run)
+            end, { disabled = busy })
+            addItem("s-edit", "pen", "Edit and retry", "", function(u)
+                inspector.editAndRetry(u, st, actions, run)
+            end)
+        end
+
+        if type(run.vaultNote) == "string" and run.vaultNote ~= "" then
+            addItem("s-report", "file", "Open report", "", function(u)
+                actions.openNote(u, run.vaultNote)
+            end)
+        end
+
+        addItem("s-copy", "copy", "Copy id", "", function(u)
+            u.send("copy_text", "click", rid)
+        end)
+        if run.canStop then
+            addItem("s-stop", "stop", "Stop agent", "", function(u)
+                inspector.stopRun(u, st, snap, actions, run)
+            end, { danger = true, disabled = busy })
+        end
+
+        local swarm = inspector.findSwarm(snap, run.swarmId)
+        if swarm then
+            addSwarmRows(swarm)
+        end
     end
 
     local function addSep()
@@ -195,69 +228,39 @@ local function buildRows(st: any, snap: any, model: any, actions: any): { any }
         if tgt.kind == "vault-doc" and type(tgt.path) == "string" and tgt.path ~= "" then
             local docPath = tgt.path
             addItem("v-open", "file", "Open document", "", function(u)
-                st.selectedNotePath = docPath
-                st.vaultMode = "explorer"
-                st.vaultEditing = false
-                actions.selectNote(u, docPath)
+                actions.openNote(u, docPath)
             end)
             addItem("v-edit", "pen", "Edit Markdown", "", function(u)
-                st.selectedNotePath = docPath
-                st.vaultMode = "explorer"
-                st.vaultEditing = true
-                st.vaultEditStamp += 1
-                actions.selectNote(u, docPath)
+                actions.editNote(u, docPath)
             end)
             addItem("v-copy", "copy", "Copy note path", "", function(u)
                 u.send("copy_text", "click", docPath)
             end)
             addItem("v-del", "trash", "Delete document", "", function(u)
-                actions.callTool(u, "vault_delete", {
-                    project = snap and snap.vault and snap.vault.activeProject or nil,
-                    path = docPath,
-                })
+                actions.deleteNote(u, docPath)
             end, { danger = true })
             addSep()
-        elseif tgt.kind == "swarm-run" and type(tgt.run) == "table" then
-            local r = tgt.run
-            local rid = tostring(r.id or "")
-            addItem("s-insp", "eye", "Inspect run", "", function(u)
-                st.selectedRunId = rid
-                actions.selectRun(u, rid)
-            end)
-            if r.status == "running" then
-                addItem("s-stop", "stop", "Stop agent", "", function(u)
-                    actions.callTool(u, "ai_hub_stop_run", {
-                        id = rid,
-                        project = snap and snap.vault and snap.vault.activeProject or nil,
-                    })
-                end, { danger = true })
-            else
-                addItem("s-rerun", "play", "Re-run agent", "", function(u)
-                    st.setDraft("swarm:cat", tostring(r.category or "auto"))
-                    st.setDraft("swarm:task", tostring(r.taskId or ""))
-                    st.setDraft("swarm:prompt", tostring(r.prompt or r.promptPreview or ""))
-                    actions.openModal(u, "swarm-new")
-                end)
+        elseif tgt.kind == "run" then
+            local run = inspector.findRun(snap, tostring(tgt.runId))
+            if run then
+                addRunRows(run)
             end
 
-            addItem("s-copy", "copy", "Copy run ID", "", function(u)
-                u.send("copy_text", "click", rid)
-            end)
+            addSep()
+        elseif tgt.kind == "swarm" then
+            local swarm = inspector.findSwarm(snap, tgt.swarmId)
+            if swarm then
+                addSwarmRows(swarm)
+            end
+
             addSep()
         elseif tgt.kind == "global-note" and type(tgt.note) == "table" then
             local n = tgt.note
             local nid = tostring(n.id or "")
             local isOn = st.getOpt("note:" .. nid, n.enabled ~= false)
             addItem("n-edit", "pen", "Edit note", "", function(u)
-                st.selectedGlobalNoteId = nid
-                st.setDraft("note:id", nid)
-                st.setDraft("note:title", tostring(n.title or nid))
-                st.setDraft("note:scope", tostring(n.scope or "global"))
-                st.setDraft("note:enabled", if isOn then "1" else "0")
-                st.setDraft("note:content", tostring(n.content or ""))
-                st.noteIsNew = false
-                st.noteEditing = true
-                st.noteEditStamp += 1
+                actions.selectGlobalNote(u, nid)
+                global.editNote(st, n)
             end)
             addItem("n-tog", if isOn then "slash-circle" else "check", if isOn then "Disable note" else "Enable note", "", function(u)
                 local nextOn = not isOn
@@ -265,46 +268,13 @@ local function buildRows(st: any, snap: any, model: any, actions: any): { any }
                 actions.callTool(u, "ai_hub_set_note_enabled", { id = nid, enabled = nextOn })
             end)
             addItem("n-del", "trash", "Delete note", "", function(u)
-                actions.callTool(u, "ai_hub_delete_note", { id = nid })
+                global.askDeleteNote(u, st, n)
             end, { danger = true })
             addSep()
         elseif tgt.kind == "route" and type(tgt.id) == "string" and type(tgt.cat) == "table" then
             local cid = tgt.id
-            local c = tgt.cat
             addItem("r-edit", "sliders", "Edit route · " .. cid, "", function(u)
-                local p = c.primary or {}
-                local res = c.resolved or {}
-                local fb = c.fallback
-                local attached = if res and type(res.attachedMcps) == "table" then res.attachedMcps else {}
-                st.clearDraftPrefix("rt:")
-                st.setDraft("rt:isNew", "0")
-                st.setDraft("rt:id", cid)
-                st.setDraft("rt:label", tostring(c.label or cid))
-                st.setDraft("rt:builtin", if c.builtin then "1" else "0")
-                st.setDraft("rt:group", tostring(c.group or (if c.builtin then "engineering" else "custom")))
-                st.setDraft("rt:effort", tostring(c.effort or "balanced"))
-                st.setDraft("rt:pp", tostring(res.provider or p.provider or ""))
-                st.setDraft("rt:pprof", tostring(res.profile or p.profile or "omp"))
-                st.setDraft("rt:pm", tostring(res.model or p.model or ""))
-                if type(fb) == "table" and fb.provider then
-                    st.setDraft("rt:fp", tostring(fb.provider))
-                    st.setDraft("rt:fprof", tostring(fb.profile or "omp"))
-                    st.setDraft("rt:fm", tostring(fb.model or ""))
-                else
-                    st.setDraft("rt:fp", "")
-                    st.setDraft("rt:fprof", "")
-                    st.setDraft("rt:fm", "")
-                end
-
-                st.setDraft("rt:hint", tostring(c.systemHint or ""))
-                local rawMcps: { string } = {}
-                for _, am in attached do
-                    table.insert(rawMcps, tostring(am.id))
-                end
-
-                st.setDraft("rt:mcps", table.concat(rawMcps, ","))
-                st.setDraft("rt:mq", "")
-                actions.openModal(u, "route-edit")
+                global.openRoute(u, st, snap, cid, actions)
             end)
             addSep()
         elseif tgt.kind == "mcp" and type(tgt.id) == "string" and type(tgt.mcp) == "table" then
@@ -327,15 +297,6 @@ local function buildRows(st: any, snap: any, model: any, actions: any): { any }
             end)
             addItem("ta-jmp", "terminal", "Jump to Tern pane", "", function(u)
                 u.send("focus_pane", "click", tPid)
-            end)
-            addSep()
-        elseif tgt.kind == "swarm-3d-run" and type(tgt.runId) == "string" and tgt.runId ~= "" then
-            local rid = tgt.runId
-            addItem("s3-foc", "crosshair", "Focus run in Swarm view", "", function(u)
-                actions.selectRun(u, rid)
-            end)
-            addItem("s3-copy", "copy", "Copy run ID", "", function(u)
-                u.send("copy_text", "click", rid)
             end)
             addSep()
         elseif tgt.kind == "swarm-3d" then
@@ -369,36 +330,21 @@ local function buildRows(st: any, snap: any, model: any, actions: any): { any }
     if st.tab == "swarm" then
         addItem("p-run", "play", "Run agent", quickRunKey, function(u)
             if snap then
-                st.clearDraftPrefix("swarm:")
-                actions.openModal(u, "swarm-new")
+                inspector.openLaunch(u, st, actions)
             else
                 u.send("pane_cmd", "click", "quick_run")
             end
         end)
     elseif st.tab == "vault" then
         addItem("p-vnew", "file-plus", "New Vault doc", "", function(u)
-            st.clearDraftPrefix("vn:")
-            st.setDraft("vn:tpl", "note")
-            st.setDraft("vn:folder", "02-Notes")
-            actions.openModal(u, "vault-new")
+            actions.newNote(u, "")
         end)
         addItem("p-vmode", "diagram", if st.vaultMode == "graph" then "Documents view" else "Link Graph view", "", function(u)
             actions.toggleVaultMode(u)
         end)
     elseif st.tab == "disassembler" then
         addItem("p-rev", "binary", "Reverse with OMP", "", function(u)
-            local curPath = U.trim(st.draft("da:path", ""))
-            st.clearDraftPrefix("swarm:")
-            st.setDraft("swarm:cat", "reversing")
-            st.setDraft("swarm:effort", "deep")
-            if curPath ~= "" then
-                local fname = string.match(curPath, "([^/\\]+)$") or "binary"
-                st.setDraft("swarm:task", "reverse-" .. fname)
-                st.setDraft("swarm:prompt", "Analyze `" .. curPath .. "` using OMP's built-in disassembler (read analysis selectors and eval dsm namespace). Map key functions, strings, imports, and entry flow, and save verified findings in the project Vault.")
-            end
-
-            actions.setTab(u, "swarm")
-            actions.openModal(u, "swarm-new")
+            inspector.openReverse(u, st, actions, U.trim(st.draft("da:path", "")))
         end)
     elseif st.tab == "routing" then
         addItem("p-rnew", "plus", "New route", "", function(u)
@@ -427,15 +373,7 @@ local function buildRows(st: any, snap: any, model: any, actions: any): { any }
         end)
     elseif st.tab == "notes" then
         addItem("p-nnew", "file-plus", "New note", "", function()
-            st.clearDraftPrefix("note:")
-            st.setDraft("note:id", "")
-            st.setDraft("note:title", "")
-            st.setDraft("note:scope", "global")
-            st.setDraft("note:enabled", "1")
-            st.setDraft("note:content", "")
-            st.noteIsNew = true
-            st.noteEditing = true
-            st.noteEditStamp += 1
+            global.newNote(st)
         end)
     else
         addItem("p-qrun", "play", "Quick run agent", quickRunKey, function(u)
@@ -491,10 +429,10 @@ local function buildRows(st: any, snap: any, model: any, actions: any): { any }
             icon = "pip",
             label = "Corner",
             buttons = {
-                { id = "corner-tl", icon = "pip-tl", title = "Top left", cmd = "pip_corner:top_left" },
-                { id = "corner-tr", icon = "pip-tr", title = "Top right", cmd = "pip_corner:top_right" },
-                { id = "corner-bl", icon = "pip-bl", title = "Bottom left", cmd = "pip_corner:bottom_left" },
-                { id = "corner-br", icon = "pip", title = "Bottom right", cmd = "pip_corner:bottom_right" },
+                { id = "corner-tl", icon = "pip-tl", title = "Top left", cmd = "pip_corner:tl" },
+                { id = "corner-tr", icon = "pip-tr", title = "Top right", cmd = "pip_corner:tr" },
+                { id = "corner-bl", icon = "pip-bl", title = "Bottom left", cmd = "pip_corner:bl" },
+                { id = "corner-br", icon = "pip", title = "Bottom right", cmd = "pip_corner:br" },
             },
         })
         local _, zoomKey = lookupCmd(model, "zoom")
@@ -568,7 +506,7 @@ local function buildRows(st: any, snap: any, model: any, actions: any): { any }
     addSep()
 
     addItem("restart", "rewind", "Restart engine", "", function(u)
-        u.send("restart_rpc", "click", "")
+        u.send("engine_retry", "click", "")
     end)
 
     addSep()
@@ -585,6 +523,23 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
     local cm = st.ctxMenu
     if type(cm) ~= "table" then
         return {}
+    end
+
+    if cm.onConfirm then
+        return {
+            h("span", "ctx-ask", {
+                on = {
+                    confirm = function(u, ev)
+                        st.ctxMenu = nil
+                        if ev.value == "confirm" then
+                            cm.onConfirm(u)
+                        end
+
+                        actions.redraw(u)
+                    end,
+                },
+            }),
+        }
     end
 
     local rows = buildRows(st, snap, model, actions)
@@ -675,7 +630,7 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
                             actions.redraw(u)
                         end
                     end,
-                    click = if row.disabled then nil else closeAndRun(st, actions, row.fn),
+                    click = if row.disabled then nil else row.fn,
                 },
             }, kids))
         end

@@ -1,0 +1,64 @@
+# seed: demo
+plugins run plugin.prism.open_over
+expect-node ".run-insp"
+click "[data-key='nav-routing']"
+expect-node "[data-key='rt-g-custom']"
+click "[data-key='rt-g-custom']"
+key 6
+expect-node "[data-key='nav-mcps'].is-active"
+wait 300
+key 2
+expect-node "[data-key='nav-vault'].is-active"
+wait 300
+key 0
+expect-node "[data-key='nav-share'].is-active"
+wait 300
+key 4
+expect-node "[data-key='rt-search']"
+click "[data-key='nav-usage']"
+expect-node "[data-key='nav-usage']:focus"
+key 4
+expect-node "[data-key='rt-search']"
+click "[data-key='rt-search']"
+type "7"
+wait 300
+expect-node "[data-key='nav-routing'].is-active"
+expect-node "[data-key='rt-none']"
+click "[data-key='rt-none-go']"
+click "[data-key='rt-tst-btn']"
+click "[data-key='rt-tin']"
+type "translate this readme to german"
+key Enter
+expect-text "Translation & Formatting"
+expect-node "[data-key='rt-tline']"
+click "[data-key='act-rnew']"
+wait 300
+click "[data-key='rte-lbl-i']"
+type "123"
+wait 300
+expect-node "[data-key='nav-routing'].is-active"
+expect-node "[data-key='m-rte-card']"
+key Escape
+wait 500
+key r
+expect-node ".toast"
+click "[data-key='nav-vault']"
+expect-node ".vault-doc-head .btn"
+click ".vault-doc-head .btn"
+expect-node ".vault-ed-ta"
+click ".vault-ed-ta"
+type "145"
+wait 300
+expect-node "[data-key='nav-vault'].is-active"
+expect-text "145"
+click "[data-key='nav-disassembler']"
+expect-node "[data-key='act-da-an']"
+click "[data-key='act-da-an']"
+expect-node "[data-key='m-swn-card']"
+wait 300
+expect-node "[data-key='swn-prompt-i']:focus"
+key 3
+wait 300
+expect-node "[data-key='nav-swarm'].is-active"
+expect-node "[data-key='m-swn-card']"
+shot reverse-dialog

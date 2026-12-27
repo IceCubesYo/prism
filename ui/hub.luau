@@ -2,54 +2,20 @@ local dom = require("dom")
 local U = require("util")
 local h = dom.h
 
-local _swarm3d: any = nil
-local _vgraph: any = nil
-local _ctxmenu: any = nil
-local _viewSwarm: any = nil
-local _viewVault: any = nil
-local _viewDisasm: any = nil
-local _viewGlobal: any = nil
-local _viewMeta: any = nil
-
-local function getSwarm3d(): any
-    if not _swarm3d then _swarm3d = require("swarm3d") end
-    return _swarm3d
-end
-
-local function getVgraph(): any
-    if not _vgraph then _vgraph = require("vaultgraph") end
-    return _vgraph
-end
-
-local function getCtxMenu(): any
-    if not _ctxmenu then _ctxmenu = require("ctxmenu") end
-    return _ctxmenu
-end
-
-local function getViewSwarm(): any
-    if not _viewSwarm then _viewSwarm = require("view_swarm") end
-    return _viewSwarm
-end
-
-local function getViewVault(): any
-    if not _viewVault then _viewVault = require("view_vault") end
-    return _viewVault
-end
-
-local function getViewDisasm(): any
-    if not _viewDisasm then _viewDisasm = require("view_disasm") end
-    return _viewDisasm
-end
-
-local function getViewGlobal(): any
-    if not _viewGlobal then _viewGlobal = require("view_global") end
-    return _viewGlobal
-end
-
-local function getViewMeta(): any
-    if not _viewMeta then _viewMeta = require("view_meta") end
-    return _viewMeta
-end
+local MODULES = { "run_inspector", "swarm3d", "view_setup", "view_swarm", "view_vault", "vaultgraph", "view_global", "view_meta", "view_disasm", "ctxmenu" }
+local TAB_MODULES: { [string]: { string } } = {
+    swarm = { "run_inspector", "swarm3d", "view_setup", "view_swarm" },
+    vault = { "view_vault" },
+    providers = { "run_inspector", "view_setup", "view_global" },
+    routing = { "run_inspector", "view_setup", "view_global" },
+    mcps = { "run_inspector", "view_setup", "view_global" },
+    notes = { "run_inspector", "view_setup", "view_global" },
+    usage = { "run_inspector", "view_setup", "view_meta" },
+    settings = { "run_inspector", "view_setup", "view_meta" },
+    share = { "run_inspector", "view_setup", "view_meta" },
+    disassembler = { "run_inspector", "view_disasm" },
+}
+local loadedModules: { [string]: boolean } = {}
 
 local PRISM_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3 21 19.5H3z"/><path d="M12 3v16.5M12 13l9 6.5M12 13 3 19.5"/></svg>'
 
@@ -71,8 +37,11 @@ local GLOBAL_TABS = {
 
 local renderer = dom.new()
 local curModel: any = {}
-local animTimer: number? = nil
-local animRateMs: number = 0
+local canvasTimer: number? = nil
+local canvasRate = 0
+local canvasIdle = 0
+local shownCanvas = ""
+local clockTimer: number? = nil
 local closeModalTimer: number? = nil
 local viewAnimTimer: number? = nil
 
@@ -86,12 +55,15 @@ local st: any = {
     selectedTernPane = nil,
     selectedNotePath = "",
     selectedGlobalNoteId = "",
-    noteEditing = false,
     noteIsNew = false,
-    noteEditStamp = 1,
     noteSearch = "",
-    vaultEditing = false,
+    vaultEditor = nil,
     vaultEditStamp = 1,
+    vaultDrafts = {},
+    vaultSaves = {},
+    vaultTask = nil,
+    vaultTaskError = "",
+    vaultQuestion = nil,
     vaultSearch = "",
     vaultFolder = "",
     vaultTag = "",
@@ -122,12 +94,12 @@ local st: any = {
 }
 
 local function ensureCam()
-    if not st.cam then st.cam = getSwarm3d().newCam() end
+    if not st.cam then st.cam = require("swarm3d").newCam() end
     return st.cam
 end
 
 local function ensureVgraph()
-    if not st.vgraph then st.vgraph = getVgraph().newState() end
+    if not st.vgraph then st.vgraph = require("vaultgraph").newState() end
     return st.vgraph
 end
 
@@ -160,7 +132,57 @@ function st.getOpt(k: string, fallback: boolean): boolean
     return fallback
 end
 
+local function missingModule(names: { string }): string?
+    for _, name in names do
+        if not loadedModules[name] then
+            return name
+        end
+    end
+
+    return nil
+end
+
+local RUN_VIEW_PARTS: { [string]: string } = { transcript = "transcript", changes = "changes", prompt = "prompt" }
+local requestedView = ""
+local sentRunId = ""
+local handlingEvent = false
+local waiting: { [string]: U.OnAnswer } = {}
+local seenAnswer = 0
+local refPrefix = ""
+local refCount = 0
+
+local function syncSelectedRun(ui: PaneUI)
+    if st.tab ~= "swarm" or st.selectedRunId == "" or st.selectedRunId == sentRunId then
+        return
+    end
+
+    sentRunId = st.selectedRunId
+    ui.send("select_run", "click", sentRunId)
+end
+
+local function syncRunView(ui: PaneUI)
+    local loadsPrompt = st.promptFor ~= nil and st.modal == "swarm-new" and not st.closingModal
+    local part = if loadsPrompt then "prompt" else RUN_VIEW_PARTS[st.inspTab]
+    local shown = part ~= nil and st.tab == "swarm" and st.selectedTernPane == nil and st.selectedRunId ~= ""
+    local wanted = if shown then part .. ":" .. st.selectedRunId else ""
+    if wanted == requestedView then
+        return
+    end
+
+    requestedView = wanted
+    if shown then
+        ui.send("load_run_view", part, st.selectedRunId)
+    else
+        ui.send("load_run_view", "none", "")
+    end
+end
+
 local renderFull: (PaneUI) -> ()
+
+local function parentOf(key: string): string?
+    local node = renderer.mounted[key]
+    return if node then node.parent else nil
+end
 
 local function redrawCanvasOnly(ui: PaneUI)
     local snap = curModel and curModel.snapshot
@@ -182,10 +204,10 @@ local function redrawCanvasOnly(ui: PaneUI)
 
         local vName = snap.vault and snap.vault.project and snap.vault.project.name or "Vault"
         local vCount = snap.vault and snap.vault.noteCount or 0
-        local items = getSwarm3d().buildCanvas(ensureCam(), runs, swarms, mcpsList, ternAgents, U.readyAccounts(snap), tostring(vName), tonumber(vCount) or 0)
+        local items = require("swarm3d").buildCanvas(ensureCam(), runs, swarms, mcpsList, ternAgents, U.readyAccounts(snap), tostring(vName), tonumber(vCount) or 0)
         pcall(ui.canvas, "sw-3d-canvas", items)
     elseif st.tab == "vault" and st.vaultMode == "graph" and renderer.mounted["vt-graph-canvas"] then
-        local vg = getVgraph()
+        local vg = require("vaultgraph")
         local vgs = ensureVgraph()
         vg.sync(vgs, curModel.vaultGraph)
         local items = vg.buildCanvas(vgs, st.vaultSearch or "")
@@ -193,30 +215,131 @@ local function redrawCanvasOnly(ui: PaneUI)
     end
 end
 
-local function syncAnimTimer(ui: PaneUI)
-    local wantMs = if st.tab == "vault" and st.vaultMode == "graph" then 16
-        elseif st.tab == "swarm" and st.swarmMode == "3d" then 24
-        else 0
-    if wantMs > 0 and (animTimer == nil or animRateMs ~= wantMs) then
-        if animTimer ~= nil then
-            pcall(ui.cancel, animTimer)
-        end
+local GRAPH_FRAME_MS = 16
+local REST_AFTER_MS = 30000
 
-        animRateMs = wantMs
-        local dt = wantMs / 1000
-        animTimer = ui.every(wantMs, function(u)
-            if st.tab == "swarm" and st.swarmMode == "3d" then
-                getSwarm3d().step(ensureCam(), dt)
-                redrawCanvasOnly(u)
-            elseif st.tab == "vault" and st.vaultMode == "graph" then
-                getVgraph().step(ensureVgraph(), dt, st.vaultSearch or "")
-                redrawCanvasOnly(u)
-            end
+local function paneShown(): boolean
+    return curModel.paneMeta == nil or curModel.paneMeta.visible == true
+end
+
+local function visibleCanvas(): string
+    if not paneShown() then
+        return ""
+    elseif st.tab == "swarm" and st.swarmMode == "3d" and renderer.mounted["sw-3d-canvas"] then
+        return "swarm"
+    elseif st.tab == "vault" and st.vaultMode == "graph" and renderer.mounted["vt-graph-canvas"] then
+        return "graph"
+    end
+
+    return ""
+end
+
+local function wantedFrameMs(): number
+    local shown = visibleCanvas()
+    if shown == "swarm" then
+        return require("swarm3d").frameMs(ensureCam())
+    elseif shown == "graph" then
+        return if ensureVgraph().moving then GRAPH_FRAME_MS else 0
+    end
+
+    return 0
+end
+
+local syncCanvasTimer: (PaneUI) -> ()
+
+local function restCanvas(resting: boolean)
+    if not resting then
+        canvasIdle = 0
+    end
+
+    if st.cam then
+        st.cam.resting = resting
+    end
+
+    if st.vgraph then
+        st.vgraph.resting = resting
+    end
+end
+
+local function stepCanvas(ui: PaneUI)
+    local shown = visibleCanvas()
+    canvasIdle += canvasRate
+    if canvasIdle >= REST_AFTER_MS then
+        restCanvas(true)
+    end
+
+    if shown == "swarm" then
+        require("swarm3d").step(ensureCam(), canvasRate / 1000)
+        redrawCanvasOnly(ui)
+    elseif shown == "graph" then
+        require("vaultgraph").step(ensureVgraph(), canvasRate / 1000, st.vaultSearch)
+        redrawCanvasOnly(ui)
+    end
+
+    syncCanvasTimer(ui)
+end
+
+syncCanvasTimer = function(ui: PaneUI)
+    local shown = visibleCanvas()
+    if shown ~= shownCanvas then
+        shownCanvas = shown
+        restCanvas(false)
+    end
+
+    local wanted = wantedFrameMs()
+    if wanted == canvasRate then
+        return
+    end
+
+    if canvasTimer ~= nil then
+        ui.cancel(canvasTimer)
+        canvasTimer = nil
+    end
+
+    canvasRate = wanted
+    if wanted > 0 then
+        canvasTimer = ui.every(wanted, stepCanvas)
+    end
+end
+
+local function wakeCanvas(ui: PaneUI)
+    if st.vgraph then
+        st.vgraph.moving = true
+    end
+
+    syncCanvasTimer(ui)
+end
+
+local function touchCanvas(ui: PaneUI)
+    restCanvas(false)
+    wakeCanvas(ui)
+end
+
+local function isCanvasControl(key: string): boolean
+    for _, prefix in { "sw-3d-canvas", "sw-c-", "vt-graph-canvas", "vt-g" } do
+        if string.sub(key, 1, #prefix) == prefix then
+            return true
+        end
+    end
+
+    return false
+end
+
+local function engineReady(): boolean
+    return curModel.engine == nil or curModel.engine.state == "ready"
+end
+
+local function syncClockTimer(ui: PaneUI)
+    local summary = curModel.snapshot and curModel.snapshot.runsSummary
+    local wanted = st.tab == "swarm" and paneShown() and engineReady() and summary ~= nil and (tonumber(summary.activeCount) or 0) > 0
+    if wanted and clockTimer == nil then
+        clockTimer = ui.every(1000, function(u)
+            U.tickClock(1)
+            renderFull(u)
         end)
-    elseif wantMs == 0 and animTimer ~= nil then
-        pcall(ui.cancel, animTimer)
-        animTimer = nil
-        animRateMs = 0
+    elseif not wanted and clockTimer ~= nil then
+        ui.cancel(clockTimer)
+        clockTimer = nil
     end
 end
 
@@ -224,10 +347,12 @@ local actions: any = {}
 
 function actions.redraw(ui: PaneUI)
     renderFull(ui)
-    syncAnimTimer(ui)
 end
 
-actions.redrawCanvasOnly = redrawCanvasOnly
+function actions.redrawCanvasOnly(ui: PaneUI)
+    redrawCanvasOnly(ui)
+    wakeCanvas(ui)
+end
 
 function actions.openModal(ui: PaneUI, modalId: string)
     if closeModalTimer ~= nil then
@@ -269,6 +394,7 @@ function actions.setTab(ui: PaneUI, t: string)
 
     st.tab = t
     st.modal = nil
+    st.typedKeys = nil
     st.ctxMenu = nil
     st.closingModal = false
     st.viewEntering = true
@@ -289,17 +415,16 @@ function actions.setTab(ui: PaneUI, t: string)
     end)
     ui.send("set_tab", "click", t)
     renderFull(ui)
-    syncAnimTimer(ui)
+    ui.focus("hub-shell")
 end
 
 function actions.selectRun(ui: PaneUI, rid: string)
     st.selectedTernPane = nil
     st.selectedRunId = rid
     if st.swarmMode == "3d" then
-        getSwarm3d().focusNode(ensureCam(), "run:" .. rid)
+        require("swarm3d").focusNode(ensureCam(), "run:" .. rid)
     end
 
-    ui.send("select_run", "click", rid)
     renderFull(ui)
 end
 
@@ -307,47 +432,120 @@ function actions.selectTernAgent(ui: PaneUI, paneId: string)
     st.selectedTernPane = paneId
     st.selectedRunId = ""
     if st.swarmMode == "3d" then
-        getSwarm3d().focusNode(ensureCam(), "tern:" .. paneId)
+        require("swarm3d").focusNode(ensureCam(), "tern:" .. paneId)
     end
 
     renderFull(ui)
 end
 
-function actions.selectNote(ui: PaneUI, p: string)
-    st.selectedNotePath = p
-    ui.send("select_note", "click", p)
+function actions.selectNote(ui: PaneUI, path: string)
+    require("view_vault").leaveEditor(ui, st, path)
+    st.selectedNotePath = path
+    ui.send("select_note", "click", path)
     renderFull(ui)
+end
+
+local function showDocuments(ui: PaneUI)
+    st.vaultMode = "explorer"
+    if st.tab ~= "vault" then
+        actions.setTab(ui, "vault")
+    end
+end
+
+function actions.openNote(ui: PaneUI, path: string)
+    showDocuments(ui)
+    actions.selectNote(ui, path)
+end
+
+function actions.editNote(ui: PaneUI, path: string)
+    actions.openNote(ui, path)
+    require("view_vault").openEditor(ui, st, curModel.snapshot, path)
+    renderFull(ui)
+end
+
+function actions.deleteNote(ui: PaneUI, path: string)
+    require("view_vault").askDelete(ui, st, path)
+end
+
+function actions.newNote(ui: PaneUI, title: string)
+    require("view_vault").startNewNote(st, title)
+    actions.openModal(ui, "vault-new")
 end
 
 function actions.selectGlobalNote(ui: PaneUI, nid: string)
     st.selectedGlobalNoteId = nid
     st.noteIsNew = false
-    st.noteEditing = false
     ui.send("select_global_note", "click", nid)
     renderFull(ui)
 end
 
-function actions.saveGlobalNote(ui: PaneUI, id: string, title: string, scope: string, enabled: boolean, content: string)
-    ui.send("note_chunk_begin", "click", "")
-    local chunkSize = 4096
-    local pos = 1
-    local len = #content
-    while pos <= len do
-        local stopAt = math.min(len, pos + chunkSize - 1)
-        ui.send("note_chunk", "click", string.sub(content, pos, stopAt))
-        pos = stopAt + 1
+local function expectAnswer(onAnswer: U.OnAnswer?): string
+    if not onAnswer then
+        return ""
     end
 
-    local meta: { [string]: any } = { title = title, scope = scope, enabled = enabled }
-    if id ~= "" then
-        meta.id = id
-    end
-
-    ui.send("note_chunk_commit", "click", U.jsonEncode(meta))
+    refCount += 1
+    local ref = refPrefix .. tostring(refCount)
+    waiting[ref] = onAnswer
+    return ref
 end
 
-function actions.callTool(ui: PaneUI, toolName: string, args: { [string]: any })
-    ui.send("tool", toolName, U.jsonEncode(args or {}))
+local function dropWaiting(ui: PaneUI)
+    local lost = waiting
+    waiting = {}
+    seenAnswer = 0
+    for _, onAnswer in lost do
+        onAnswer(ui, { ok = false, message = "Prism was reloaded before it could answer. Check the result before you try again.", details = {} })
+    end
+end
+
+local function deliverAnswers(ui: PaneUI)
+    for _, answer in curModel.answers do
+        if answer.seq > seenAnswer then
+            seenAnswer = answer.seq
+            local onAnswer = waiting[answer.ref]
+            waiting[answer.ref] = nil
+            if onAnswer then
+                onAnswer(ui, answer)
+            end
+        end
+    end
+end
+
+function actions.sendText(ui: PaneUI, target: { [string]: any }, content: string, onAnswer: U.OnAnswer?)
+    target.ref = expectAnswer(onAnswer)
+    ui.send("text_begin", "click", "")
+    for _, chunk in U.textChunks(content, 4096) do
+        ui.send("text_chunk", "click", chunk)
+    end
+
+    ui.send("text_commit", "click", U.jsonEncode(target))
+end
+
+function actions.saveGlobalNote(ui: PaneUI, id: string, title: string, scope: string, enabled: boolean, content: string, onAnswer: U.OnAnswer)
+    actions.sendText(ui, { kind = "global_note", id = if id ~= "" then id else nil, title = title, scope = scope, enabled = enabled }, content, onAnswer)
+end
+
+function actions.callToolWithText(ui: PaneUI, toolName: string, args: { [string]: any }, field: string, content: string, onAnswer: U.OnAnswer?)
+    actions.sendText(ui, { kind = "tool", tool = toolName, field = field, args = args }, content, onAnswer)
+end
+
+function actions.copyText(ui: PaneUI, content: string)
+    actions.sendText(ui, { kind = "copy_text" }, content)
+end
+
+function actions.setInspTab(ui: PaneUI, tab: string)
+    st.inspTab = tab
+    renderFull(ui)
+end
+
+function actions.reloadRunView(ui: PaneUI)
+    requestedView = ""
+    syncRunView(ui)
+end
+
+function actions.callTool(ui: PaneUI, toolName: string, args: { [string]: any }, onAnswer: U.OnAnswer?)
+    ui.send("tool", toolName, expectAnswer(onAnswer) .. "\n" .. U.jsonEncode(args))
 end
 
 function actions.setOpt(ui: PaneUI, k: string, val: boolean)
@@ -366,29 +564,31 @@ end
 
 function actions.resetSwarmCam(ui: PaneUI)
     st.selectedTernPane = nil
-    getSwarm3d().resetCam(ensureCam())
+    require("swarm3d").resetCam(ensureCam())
     renderFull(ui)
 end
 
 function actions.topSwarmCam(ui: PaneUI)
-    getSwarm3d().setTopView(ensureCam())
+    require("swarm3d").setTopView(ensureCam())
     renderFull(ui)
 end
 
 function actions.toggleSwarmOrbit(ui: PaneUI)
     local cam = ensureCam()
     cam.autoOrbit = not cam.autoOrbit
+    touchCanvas(ui)
     renderFull(ui)
 end
 
 function actions.fitVaultGraph(ui: PaneUI)
-    getVgraph().fitView(ensureVgraph(), false)
-    redrawCanvasOnly(ui)
+    require("vaultgraph").fitView(ensureVgraph(), false)
+    touchCanvas(ui)
 end
 
 function actions.toggleVaultDrift(ui: PaneUI)
     local vg = ensureVgraph()
     vg.drift = not vg.drift
+    touchCanvas(ui)
     renderFull(ui)
 end
 
@@ -396,7 +596,7 @@ function actions.toggleVaultGhost(ui: PaneUI)
     local vg = ensureVgraph()
     vg.showGhost = not vg.showGhost
     vg.sig = ""
-    getVgraph().sync(vg, curModel.vaultGraph)
+    require("vaultgraph").sync(vg, curModel.vaultGraph)
     renderFull(ui)
 end
 
@@ -414,6 +614,10 @@ function actions.toggleVaultMode(ui: PaneUI)
 end
 
 local function tabCounts(snap: any): { [string]: string }
+    if not snap then
+        return {}
+    end
+
     local provReady = 0
     if type(snap and snap.providers) == "table" then
         for _, p in snap.providers do
@@ -426,7 +630,7 @@ local function tabCounts(snap: any): { [string]: string }
     end
 
     local rs = snap and snap.runsSummary or {}
-    local active = tonumber(rs.activeCount) or 0
+    local active = if engineReady() then tonumber(rs.activeCount) or 0 else 0
     local totalR = tonumber(rs.counts and rs.counts.all) or 0
     local routes = 0
     if type(snap and snap.categories) == "table" then
@@ -472,12 +676,112 @@ local function tabCounts(snap: any): { [string]: string }
     }
 end
 
+local function retryEngine(ui: PaneUI)
+    ui.send("engine_retry", "click", "")
+end
+
+local function skeletonEl(key: string, count: number, class: string): dom.VNode
+    local parts: { dom.VNode } = {}
+    for index = 1, count do
+        table.insert(parts, h("div", key .. "-" .. tostring(index), { class = "skel" }))
+    end
+
+    return h("div", key, { class = class }, parts)
+end
+
+local function loadingEl(): dom.VNode
+    local shape: { dom.VNode }
+    if st.tab == "swarm" then
+        shape = { skeletonEl("boot-stats", 4, "stat-strip skel-stats"), skeletonEl("boot-stage", 2, "skel-split is-stage") }
+    elseif st.tab == "vault" or st.tab == "notes" then
+        shape = { skeletonEl("boot-bar", 1, "skel-bar"), skeletonEl("boot-docs", 2, "skel-split") }
+    else
+        shape = { skeletonEl("boot-rows", 7, "skel-rows") }
+    end
+
+    return h("div", "boot-wait", { class = "boot", attrs = { role = "status", ["aria-label"] = "Loading this project" } }, shape)
+end
+
+local function bootEl(): dom.VNode
+    local engine = curModel.engine or {}
+    if engine.state == "failed" then
+        return U.emptyEl("boot-failed", tostring(engine.error or "The Prism engine did not start"), engine.hint, {
+            { key = "boot-retry", label = "Try again", tone = "primary", onClick = retryEngine },
+        })
+    elseif engine.state ~= "starting" and curModel.error then
+        return U.emptyEl("boot-error", "This project could not be loaded", tostring(curModel.error), {
+            { key = "boot-refresh", label = "Try again", tone = "primary", onClick = function(u) u.send("refresh", "click", "") end },
+        })
+    end
+
+    return loadingEl()
+end
+
+local function engineNotice(engine: any): dom.VNode
+    local since = tonumber(engine.staleSince)
+    local age = if since then "Prism shows data from " .. U.clockTime(since // 1000) .. ". " else ""
+    if engine.state == "starting" then
+        return U.noticeEl("nt-engine", "info", "The Prism engine is starting", age)
+    end
+
+    local reason = tostring(engine.error or "The engine stopped")
+    local detail = if engine.hint then reason .. ". " .. engine.hint else reason .. "."
+    return U.noticeEl("nt-engine", "bad", "The Prism engine is not running", age .. detail, {
+        { key = "nt-engine-retry", label = "Try again", onClick = retryEngine },
+    })
+end
+
+local function configNotice(status: any, isShort: boolean): dom.VNode
+    local backupTime = U.isoTime(status.backupAt)
+    local source = if backupTime then "the last good copy from " .. U.clockTime(backupTime) else "default settings"
+    local buttons: { U.ButtonSpec } = {}
+    if backupTime then
+        table.insert(buttons, {
+            key = "nt-config-restore",
+            label = "Restore last good copy",
+            onClick = function(u)
+                u.confirm("nt-config", {
+                    title = "Restore the last good copy?",
+                    message = "Your settings go back to the copy from " .. U.clockTime(backupTime) .. ". The unreadable file is kept in the backups folder.",
+                    confirm = "Restore",
+                    cancel = "Cancel",
+                })
+            end,
+        })
+    end
+
+    table.insert(buttons, { key = "nt-config-open", label = "Open file", tone = "ghost", onClick = function(u) u.send("open_path", "click", tostring(status.path)) end })
+    local problem = if isShort then "" else " The problem: " .. tostring(status.error)
+    local notice = U.noticeEl("nt-config", "warn", "Prism cannot read its settings file", "Nothing was overwritten. Prism uses " .. source .. " until the file is fixed." .. problem, buttons)
+    notice.on = {
+        confirm = function(u, ev)
+            if ev.value == "confirm" then
+                actions.callTool(u, "ai_hub_restore_config", {})
+            end
+        end,
+    }
+    return notice
+end
+
+local function noticeEls(snap: any): { dom.VNode }
+    local notices: { dom.VNode } = {}
+    if not engineReady() then
+        table.insert(notices, engineNotice(curModel.engine))
+    end
+
+    if snap.configStatus and snap.configStatus.state == "unreadable" then
+        table.insert(notices, configNotice(snap.configStatus, #notices > 0))
+    end
+
+    return notices
+end
+
 renderFull = function(ui: PaneUI)
     st.ctxTargets = {}
     local snap = curModel and curModel.snapshot
     local cnt = tabCounts(snap)
-    local projName = tostring(snap and snap.vault and snap.vault.project and snap.vault.project.name or curModel.projectName or "Active project")
-    local activeRuns = tonumber(snap and snap.runsSummary and snap.runsSummary.activeCount) or 0
+    local projName = tostring(snap and snap.vault and snap.vault.project and snap.vault.project.name or curModel.projectName or "")
+    local activeRuns = if snap and engineReady() then tonumber(snap.runsSummary and snap.runsSummary.activeCount) or 0 else 0
 
     local curDef = PROJECT_TABS[1]
     local isProjectTab = false
@@ -503,7 +807,12 @@ renderFull = function(ui: PaneUI)
         local isLive = t.id == "swarm" and activeRuns > 0
         return h("button", "nav-" .. t.id, {
             class = if isAct then "hub-nav-btn is-active" else "hub-nav-btn",
-            on = { click = function(u) actions.setTab(u, t.id) end },
+            on = {
+                click = function(u)
+                    actions.setTab(u, t.id)
+                    u.focus("nav-" .. t.id)
+                end,
+            },
         }, {
             h("span", "nav-l-" .. t.id, { text = t.label }),
             h("span", "nav-c-" .. t.id, { class = if isLive then "hub-nav-cnt is-live" else "hub-nav-cnt", text = cnt[t.id] or "" }),
@@ -523,29 +832,25 @@ renderFull = function(ui: PaneUI)
     for _, t in GLOBAL_TABS do table.insert(navKids, navBtn(t)) end
 
     local topActs: { dom.VNode } = {}
-    if st.tab == "swarm" then
+    if not snap then
+        topActs = {}
+    elseif st.tab == "swarm" then
+        local counts = snap.runsSummary and snap.runsSummary.counts or {}
+        local setupLeads = not curModel.setupHidden and (tonumber(counts.all) or 0) == 0
         table.insert(topActs, h("button", "act-run", {
-            class = "btn btn-primary btn-sm",
+            class = if setupLeads then "btn btn-sm" else "btn btn-primary btn-sm",
             text = "+ Run agent",
             on = {
                 click = function(u)
-                    st.clearDraftPrefix("swarm:")
-                    actions.openModal(u, "swarm-new")
+                    require("run_inspector").openLaunch(u, st, actions)
                 end,
             },
         }))
     elseif st.tab == "vault" then
         table.insert(topActs, h("button", "act-vnew", {
             class = "btn btn-primary btn-sm",
-            text = "+ New doc",
-            on = {
-                click = function(u)
-                    st.clearDraftPrefix("vn:")
-                    st.setDraft("vn:tpl", "note")
-                    st.setDraft("vn:folder", "02-Notes")
-                    actions.openModal(u, "vault-new")
-                end,
-            },
+            text = "+ New document",
+            on = { click = function(u) actions.newNote(u, "") end },
         }))
     elseif st.tab == "disassembler" then
         table.insert(topActs, h("button", "act-da-an", {
@@ -553,18 +858,7 @@ renderFull = function(ui: PaneUI)
             text = "+ Reverse with OMP",
             on = {
                 click = function(u)
-                    local curPath = U.trim(st.draft("da:path", ""))
-                    st.clearDraftPrefix("swarm:")
-                    st.setDraft("swarm:cat", "reversing")
-                    st.setDraft("swarm:effort", "deep")
-                    if curPath ~= "" then
-                        local fname = string.match(curPath, "([^/\\]+)$") or "binary"
-                        st.setDraft("swarm:task", "reverse-" .. fname)
-                        st.setDraft("swarm:prompt", "Analyze `" .. curPath .. "` using OMP's built-in disassembler (read analysis selectors and eval dsm namespace). Map key functions, strings, imports, and entry flow, and save verified findings in the project Vault.")
-                    end
-
-                    actions.setTab(u, "swarm")
-                    actions.openModal(u, "swarm-new")
+                    require("run_inspector").openReverse(u, st, actions, U.trim(st.draft("da:path", "")))
                 end,
             },
         }))
@@ -574,14 +868,7 @@ renderFull = function(ui: PaneUI)
             text = "+ New route",
             on = {
                 click = function(u)
-                    st.clearDraftPrefix("rt:")
-                    st.setDraft("rt:isNew", "1")
-                    st.setDraft("rt:group", "custom")
-                    st.setDraft("rt:effort", "balanced")
-                    st.setDraft("rt:fp", "")
-                    st.setDraft("rt:fprof", "")
-                    st.setDraft("rt:fm", "")
-                    actions.openModal(u, "route-edit")
+                    require("view_global").openRoute(u, st, curModel.snapshot, nil, actions)
                 end,
             },
         }))
@@ -610,55 +897,54 @@ renderFull = function(ui: PaneUI)
             text = "+ New note",
             on = {
                 click = function(u)
-                    st.clearDraftPrefix("note:")
-                    st.setDraft("note:id", "")
-                    st.setDraft("note:title", "")
-                    st.setDraft("note:scope", "global")
-                    st.setDraft("note:enabled", "1")
-                    st.setDraft("note:content", "")
-                    st.noteIsNew = true
-                    st.noteEditing = true
-                    st.noteEditStamp += 1
+                    require("view_global").newNote(st)
                     renderFull(u)
                 end,
             },
         }))
     end
 
-    table.insert(topActs, h("button", "act-ref", {
-        class = "btn btn-sm",
-        text = "Refresh",
-        on = { click = function(u) u.send("refresh", "click", "") end },
-    }))
+    if snap then
+        table.insert(topActs, h("button", "act-ref", {
+            class = "btn btn-sm",
+            text = "Refresh",
+            on = { click = function(u) u.send("refresh", "click", "") end },
+        }))
+    end
 
     local bodyKids: { dom.VNode } = {}
     if not snap then
-        table.insert(bodyKids, h("div", "boot-wait", { class = "empty-box", text = tostring(curModel.error or "Loading Prism…") }))
+        bodyKids = { bootEl() }
+    elseif missingModule(TAB_MODULES[st.tab]) then
+        bodyKids = { loadingEl() }
     elseif st.tab == "swarm" then
         ensureCam()
-        bodyKids = getViewSwarm().render(st, snap, curModel, actions)
+        bodyKids = require("view_swarm").render(st, snap, curModel, actions)
     elseif st.tab == "vault" then
-        ensureVgraph()
-        bodyKids = getViewVault().render(st, snap, curModel, actions)
+        if st.vaultMode == "graph" then
+            ensureVgraph()
+        end
+
+        bodyKids = require("view_vault").render(st, snap, curModel, actions)
     elseif st.tab == "providers" then
-        bodyKids = getViewGlobal().renderProviders(st, snap, actions)
+        bodyKids = require("view_global").renderProviders(st, snap, actions)
     elseif st.tab == "routing" then
-        bodyKids = getViewGlobal().renderRouting(st, snap, curModel, actions)
+        bodyKids = require("view_global").renderRouting(st, snap, curModel, actions)
     elseif st.tab == "disassembler" then
-        bodyKids = getViewDisasm().render(st, snap, curModel, actions)
+        bodyKids = require("view_disasm").render(st, snap, curModel, actions)
     elseif st.tab == "mcps" then
-        bodyKids = getViewGlobal().renderMcps(st, snap, actions)
+        bodyKids = require("view_global").renderMcps(st, snap, curModel, actions)
     elseif st.tab == "notes" then
-        bodyKids = getViewGlobal().renderNotes(st, snap, curModel, actions)
+        bodyKids = require("view_global").renderNotes(st, snap, curModel, actions)
     elseif st.tab == "usage" then
-        bodyKids = getViewMeta().renderUsage(st, snap, actions)
+        bodyKids = require("view_meta").renderUsage(st, snap, actions)
     elseif st.tab == "settings" then
-        bodyKids = getViewMeta().renderSettings(st, snap, curModel, actions)
+        bodyKids = require("view_meta").renderSettings(st, snap, curModel, actions)
     else
-        bodyKids = getViewMeta().renderShare(st, snap, curModel, actions)
+        bodyKids = require("view_meta").renderShare(st, snap, curModel, actions)
     end
 
-    local scopeText = if isProjectTab then ("Project · " .. projName) else "Global · all projects"
+    local scopeText = if not isProjectTab then "Global · all projects" elseif projName ~= "" then "Project · " .. projName else ""
     local isStudio = st.tab == "swarm" or st.tab == "vault" or st.tab == "notes"
     local bodyClass = (if isStudio then "hub-body is-studio" else "hub-body") .. (if st.viewEntering then " is-entering" else "")
 
@@ -694,7 +980,7 @@ renderFull = function(ui: PaneUI)
                     st.ctxMenu = {
                         x = ev.x or 0,
                         y = ev.y or 0,
-                        target = getCtxMenu().resolveTarget(st, ev.target, ev.value),
+                        target = require("ctxmenu").resolveTarget(st, ev.target, ev.value, parentOf),
                         subOpen = false,
                     }
                     renderFull(u)
@@ -709,7 +995,7 @@ renderFull = function(ui: PaneUI)
                 }),
                 h("nav", "hub-nav", { class = "hub-nav" }, navKids),
                 h("div", "hub-rf", { class = "hub-rail-foot" }, {
-                    h("span", "hub-vr", { class = "mono", text = "v0.2.1" }),
+                    h("span", "hub-vr", { class = "mono", text = if snap then "v" .. tostring(snap.version) else "" }),
                 }),
             }),
             h("div", "hub-main", { class = "hub-main" }, {
@@ -720,25 +1006,70 @@ renderFull = function(ui: PaneUI)
                     }),
                     h("div", "hub-ta", { class = "hub-top-acts" }, topActs),
                 }),
+                h("div", "hub-nt", { class = "hub-notices" }, if snap then noticeEls(snap) else {}),
                 h("div", "hub-bd", { class = bodyClass }, bodyKids),
             }),
         }),
     }
 
     if st.ctxMenu ~= nil then
-        for _, mn in getCtxMenu().render(st, snap, curModel, actions) do
+        for _, mn in require("ctxmenu").render(st, snap, curModel, actions) do
             table.insert(rootNodes, mn)
         end
     end
 
     renderer:render(ui, rootNodes)
+    if handlingEvent then
+        syncSelectedRun(ui)
+        syncRunView(ui)
+    end
+
+    wakeCanvas(ui)
+    syncClockTimer(ui)
+end
+
+local function loadModules(ui: PaneUI)
+    local name = missingModule(TAB_MODULES[st.tab]) or missingModule(MODULES)
+    if not name then
+        return
+    end
+
+    require(name)
+    loadedModules[name] = true
+    if table.find(TAB_MODULES[st.tab], name) and not missingModule(TAB_MODULES[st.tab]) then
+        renderFull(ui)
+    end
+
+    ui.after(1, loadModules)
+end
+
+local function shownProject(): string
+    local snap = curModel.snapshot
+    return if snap then tostring(snap.vault.activeProject) else ""
+end
+
+local function settleVault(ui: PaneUI)
+    if loadedModules.view_vault then
+        require("view_vault").settle(ui, st, curModel, actions)
+    end
 end
 
 return {
     mount = function(ui: PaneUI, model: any)
         curModel = model or {}
+        U.setClock(curModel.clock.now, curModel.clock.offset)
+        refPrefix = tostring(math.random(1, 2 ^ 30)) .. string.gsub(tostring({}), "[^%w]", "") .. "-"
+        for _, answer in curModel.answers do
+            seenAnswer = math.max(seenAnswer, answer.seq)
+        end
+
         if type(curModel.tab) == "string" and curModel.tab ~= "" then
             st.tab = curModel.tab
+        end
+
+        if type(curModel.selectedRunId) == "string" and curModel.selectedRunId ~= "" then
+            st.selectedRunId = curModel.selectedRunId
+            sentRunId = st.selectedRunId
         end
 
         if type(curModel.selectedNotePath) == "string" and curModel.selectedNotePath ~= "" then
@@ -749,29 +1080,57 @@ return {
             st.selectedGlobalNoteId = curModel.selectedGlobalNoteId
         end
 
+        settleVault(ui)
         renderFull(ui)
-        syncAnimTimer(ui)
+        ui.after(1, loadModules)
     end,
     update = function(ui: PaneUI, model: any)
         local prevTab = curModel and curModel.tab
-        local prevProj = curModel and curModel.projectName
+        local prevProject = shownProject()
+        local prevRun = curModel and curModel.selectedRunId
+        local prevNote = curModel and curModel.selectedNotePath
+        local prevSession = curModel.session
+        local wasSearching = curModel.vaultSearch ~= nil
         curModel = model or {}
-        if type(curModel.tab) == "string" and curModel.tab ~= "" and curModel.tab ~= prevTab then
-            st.tab = curModel.tab
+        U.setClock(curModel.clock.now, curModel.clock.offset)
+        if curModel.session ~= prevSession then
+            dropWaiting(ui)
         end
 
-        if type(curModel.selectedNotePath) == "string" and curModel.selectedNotePath ~= "" then
+        deliverAnswers(ui)
+        if type(curModel.selectedRunId) == "string" and curModel.selectedRunId ~= "" and curModel.selectedRunId ~= prevRun then
+            st.selectedRunId = curModel.selectedRunId
+            st.selectedTernPane = nil
+            sentRunId = st.selectedRunId
+            requestedView = string.gsub(requestedView, ":.*$", ":" .. sentRunId)
+        end
+
+        if type(curModel.tab) == "string" and curModel.tab ~= "" and curModel.tab ~= prevTab and curModel.tab ~= st.tab then
+            st.tab = curModel.tab
+            st.typedKeys = nil
+        end
+
+        if curModel.selectedNotePath ~= prevNote then
             st.selectedNotePath = curModel.selectedNotePath
         end
+
+        settleVault(ui)
 
         if type(curModel.selectedGlobalNoteId) == "string" and curModel.selectedGlobalNoteId ~= "" and not st.noteIsNew then
             st.selectedGlobalNoteId = curModel.selectedGlobalNoteId
         end
 
-        if prevProj and curModel.projectName and prevProj ~= curModel.projectName and st.vgraph then
-            st.vgraph.sig = ""
-            st.vgraph.needBloom = true
-            st.vgraph.needFit = true
+        if wasSearching and curModel.vaultSearch == nil then
+            st.vaultFullTextActive = false
+        end
+
+        if prevProject ~= "" and shownProject() ~= prevProject then
+            st.vaultFullTextActive = false
+            if st.vgraph then
+                st.vgraph.sig = ""
+                st.vgraph.needBloom = true
+                st.vgraph.needFit = true
+            end
         end
 
         if st.tab == "vault" and st.vaultMode == "graph" and st.vgraph and st.vgraph.dragging then
@@ -779,16 +1138,26 @@ return {
         end
 
         renderFull(ui)
-        syncAnimTimer(ui)
     end,
     event = function(ui: PaneUI, ev: PaneEvent)
+        handlingEvent = true
         renderer:dispatch(ui, ev)
+        if isCanvasControl(ev.key) then
+            touchCanvas(ui)
+        end
+
+        handlingEvent = false
     end,
     unmount = function(ui: PaneUI)
-        if animTimer ~= nil then
-            ui.cancel(animTimer)
-            animTimer = nil
-            animRateMs = 0
+        if canvasTimer ~= nil then
+            ui.cancel(canvasTimer)
+            canvasTimer = nil
+            canvasRate = 0
+        end
+
+        if clockTimer ~= nil then
+            ui.cancel(clockTimer)
+            clockTimer = nil
         end
 
         if closeModalTimer ~= nil then

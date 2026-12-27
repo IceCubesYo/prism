@@ -1,166 +1,135 @@
 local dom = require("dom")
 local U = require("util")
+local inspector = require("run_inspector")
 local swarm3d = require("swarm3d")
+local setup = require("view_setup")
 local h = dom.h
 
 local M = {}
 
-local function isFailedStatus(s: any): boolean
-    return s == "error" or s == "denied" or s == "timeout" or s == "stopped"
+local FAILED: { [string]: boolean } = { error = true, denied = true, timeout = true, stopped = true }
+local GROUP_ORDER = { "engineering", "analysis", "research", "creative", "automation" }
+local GROUP_NAMES: { [string]: string } = { engineering = "Engineering", analysis = "Analysis", research = "Research", creative = "Creative", automation = "Automation", custom = "Your own" }
+
+local function listOf(value: any): { any }
+    return if type(value) == "table" then value else {}
 end
 
-function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
-    local rs = snap and snap.runsSummary or {}
-    local allRuns = if type(rs.runs) == "table" then rs.runs else {}
-    local swarms = if type(rs.swarms) == "table" then rs.swarms else {}
-    local counts = rs.counts or {}
-    local activeCount = tonumber(rs.activeCount) or 0
-    local ternAgents = if type(model.ternAgents) == "table" then model.ternAgents else {}
-    local readyProvs = U.readyAccounts(snap)
-    local mcpsList: { any } = {}
-    if type(snap and snap.mcps) == "table" then
-        for _, k in U.sortedKeys(snap.mcps) do
-            table.insert(mcpsList, snap.mcps[k])
+local function tokenCount(run: any): number
+    local tokens = run.tokens
+    if type(tokens) ~= "table" then
+        return 0
+    end
+
+    return (tonumber(tokens["in"]) or 0) + (tonumber(tokens.cache) or 0) + (tonumber(tokens.out) or 0)
+end
+
+local function filterRuns(st: any, runs: { any }): { any }
+    local wanted = st.swarmFilter
+    local words = string.lower(U.trim(st.swarmSearch))
+    local shown: { any } = {}
+    for _, run in runs do
+        local fits = wanted == "all" or run.status == wanted or (wanted == "failed" and FAILED[tostring(run.status)] == true)
+        local searched = string.lower(table.concat({ tostring(run.taskId or ""), tostring(run.category or ""), tostring(run.model or ""), tostring(run.promptPreview or "") }, " "))
+        if fits and (words == "" or string.find(searched, words, 1, true)) then
+            table.insert(shown, run)
         end
     end
 
-    local statusFilter = st.swarmFilter or "all"
-    local q = string.lower(U.trim(st.swarmSearch or ""))
-    local runs: { any } = {}
-    for _, r in allRuns do
-        local okStatus = statusFilter == "all"
-            or (statusFilter == "running" and r.status == "running")
-            or (statusFilter == "ok" and r.status == "ok")
-            or (statusFilter == "failed" and isFailedStatus(r.status))
-        local hay = string.lower(tostring(r.taskId or "") .. " " .. tostring(r.category or "") .. " " .. tostring(r.model or "") .. " " .. tostring(r.promptPreview or ""))
-        local okQ = q == "" or string.find(hay, q, 1, true) ~= nil
-        if okStatus and okQ then
-            table.insert(runs, r)
+    return shown
+end
+
+local function dropClosedPane(st: any, ternAgents: { any })
+    if st.selectedTernPane == nil then
+        return
+    end
+
+    local pane = tostring(st.selectedTernPane)
+    for _, agent in ternAgents do
+        if tostring(agent.pane) == pane then
+            return
         end
     end
 
-    local totalTok = 0
-    for _, r in allRuns do
-        if type(r.tokens) == "table" then
-            totalTok += (tonumber(r.tokens["in"]) or 0) + (tonumber(r.tokens.cache) or 0) + (tonumber(r.tokens.out) or 0)
-        end
+    st.selectedTernPane = nil
+    if st.cam.selectedId == "tern:" .. pane then
+        st.cam.selectedId = ""
+    end
+end
+
+local function statsEl(summary: any, runs: { any }): dom.VNode
+    local counts = summary.counts or {}
+    local active = tonumber(summary.activeCount) or 0
+    local tokens = 0
+    for _, run in runs do
+        tokens += tokenCount(run)
     end
 
-    local selTern: any = nil
-    local selTernPid = if st.selectedTernPane ~= nil then tostring(st.selectedTernPane) else ""
-    if selTernPid ~= "" then
-        for _, a in ternAgents do
-            if tostring(a.pane) == selTernPid then
-                selTern = a
-                break
-            end
-        end
-
-        if not selTern then
-            if st.cam.selectedId == "tern:" .. selTernPid then
-                st.cam.selectedId = ""
-            end
-
-            st.selectedTernPane = nil
-            selTernPid = ""
-        end
+    local function stat(id: string, value: string, label: string, isLive: boolean?): dom.VNode
+        return h("div", "sw-st-" .. id, { class = "stat-card" }, {
+            h("div", "sw-sv-" .. id, { class = if isLive then "stat-val is-live" else "stat-val", text = value }),
+            h("div", "sw-sl-" .. id, { class = "stat-lbl", text = label }),
+        })
     end
 
-    local selId = st.selectedRunId
-    if selTern == nil and (not selId or selId == "") and #allRuns > 0 then
-        selId = tostring(allRuns[1].id)
-        st.selectedRunId = selId
-    end
-
-    local selRun: any = nil
-    for _, r in allRuns do
-        if tostring(r.id) == selId then
-            selRun = r
-            break
-        end
-    end
-
-    local detail = if type(model.runDetail) == "table" and tostring(model.runDetail.id) == selId then model.runDetail else selRun
-
-    local strip = h("div", "sw-stats", { class = "stat-strip" }, {
-        h("div", "sw-st-1", { class = "stat-card" }, {
-            h("div", "sw-sv-1", { class = if activeCount > 0 then "stat-val is-live" else "stat-val", text = tostring(activeCount) }),
-            h("div", "sw-sl-1", { class = "stat-lbl", text = "Running now" }),
-        }),
-        h("div", "sw-st-2", { class = "stat-card" }, {
-            h("div", "sw-sv-2", { class = "stat-val", text = tostring(tonumber(counts.ok) or 0) }),
-            h("div", "sw-sl-2", { class = "stat-lbl", text = "Completed" }),
-        }),
-        h("div", "sw-st-3", { class = "stat-card" }, {
-            h("div", "sw-sv-3", { class = "stat-val", text = tostring((tonumber(counts.error) or 0) + (tonumber(counts.stopped) or 0)) }),
-            h("div", "sw-sl-3", { class = "stat-lbl", text = "Failed / Stopped" }),
-        }),
-        h("div", "sw-st-4", { class = "stat-card" }, {
-            h("div", "sw-sv-4", { class = "stat-val", text = U.fmtCompact(totalTok) }),
-            h("div", "sw-sl-4", { class = "stat-lbl", text = "Project tokens" }),
-        }),
-        h("div", "sw-st-5", { class = "stat-card" }, {
-            h("div", "sw-sv-5", { class = "stat-val", text = tostring(#ternAgents) }),
-            h("div", "sw-sl-5", { class = "stat-lbl", text = "Tern panes" }),
-        }),
+    return h("div", "sw-stats", { class = "stat-strip run-stats" }, {
+        stat("1", tostring(active), "Running", active > 0),
+        stat("2", tostring(tonumber(counts.ok) or 0), "Done"),
+        stat("3", tostring(tonumber(counts.failed) or 0), "Failed or stopped"),
+        stat("4", U.fmtCompact(tokens), "Tokens"),
     })
+end
 
-    local ternBarKids: { dom.VNode } = {
-        h("span", "ta-lbl", { class = "sec-label", text = "TERN PANES" }),
-    }
-    if #ternAgents == 0 then
-        table.insert(ternBarKids, h("span", "ta-none", { class = "t-dim", text = "No active OMP panes in this window." }))
-    else
-        for _, a in ternAgents do
-            local pid = tostring(a.pane)
-            local stateTxt = if a.state == "working" or a.busy == true then "working" elseif a.state == "waiting_input" then "waiting" else tostring(a.state or "idle")
-            local title = tostring(a.label or "")
-            if title == "" then
-                title = tostring(a.command or "omp") .. " #" .. pid
-            end
-
-            local lbl = title .. " · " .. stateTxt
-            local isSel = selTernPid == pid
-            local chipCls = if isSel or stateTxt == "working" then "chip is-active" else "chip"
-            local tip = title .. " (pane #" .. pid .. ")" .. (if a.cwd and a.cwd ~= "" then (" · " .. tostring(a.cwd)) else "") .. " — Click to focus in Swarm, click again to jump"
-            table.insert(ternBarKids, h("button", "ta-p-" .. pid, {
-                class = chipCls,
-                text = lbl,
-                attrs = { title = tip },
-                on = {
-                    click = function(u)
-                        if tostring(st.selectedTernPane or "") == pid then
-                            u.send("focus_pane", "click", pid)
-                        else
-                            actions.selectTernAgent(u, pid)
-                        end
-                    end,
-                    dblclick = function(u)
-                        u.send("focus_pane", "click", pid)
-                    end,
-                },
-            }))
+local function ternBarEl(st: any, ternAgents: { any }, actions: any): dom.VNode
+    local kids: { dom.VNode } = { h("span", "ta-lbl", { class = "sec-label", text = "Tern panes" }) }
+    for _, agent in ternAgents do
+        local pane = tostring(agent.pane)
+        local state = if agent.state == "working" or agent.busy == true then "working" elseif agent.state == "waiting_input" then "needs input" else tostring(agent.state or "idle")
+        local name = tostring(agent.label or "")
+        if name == "" then
+            name = tostring(agent.command or "omp")
         end
+
+        table.insert(kids, h("button", "ta-p-" .. pane, {
+            class = if tostring(st.selectedTernPane) == pane then "chip is-active" else "chip",
+            text = name .. " · " .. state,
+            attrs = { title = name .. (if agent.cwd and agent.cwd ~= "" then " in " .. tostring(agent.cwd) else "") .. ". Double-click opens its pane." },
+            on = {
+                click = function(u) actions.selectTernAgent(u, pane) end,
+                dblclick = function(u) u.send("focus_pane", "click", pane) end,
+            },
+        }))
     end
 
-    local ternBar = h("div", "sw-tern-bar", { class = "tern-agents-bar" }, ternBarKids)
+    return h("div", "sw-tern-bar", { class = "tern-agents-bar" }, kids)
+end
 
-    local mode = st.swarmMode or "3d"
-    local function modeBtn(id: string, lbl: string): dom.VNode
+local function clearFilter(st: any, actions: any): (PaneUI) -> ()
+    return function(u: PaneUI)
+        st.swarmFilter = "all"
+        st.swarmSearch = ""
+        st.searchStamp += 1
+        actions.redraw(u)
+    end
+end
+
+local function toolbarEl(st: any, snap: any, actions: any): dom.VNode
+    local function modeButton(id: string, label: string): dom.VNode
         return h("button", "sw-m-" .. id, {
-            class = if mode == id then "seg-btn is-active" else "seg-btn",
-            text = lbl,
+            class = if st.swarmMode == id then "seg-btn is-active" else "seg-btn",
+            text = label,
             on = { click = function(u)
                 st.swarmMode = id
+                st.inspWide = false
                 actions.redraw(u)
             end },
         })
     end
 
-    local function fltBtn(id: string, lbl: string): dom.VNode
+    local function filterChip(id: string, label: string): dom.VNode
         return h("button", "sw-f-" .. id, {
-            class = if statusFilter == id then "chip is-active" else "chip",
-            text = lbl,
+            class = if st.swarmFilter == id then "chip is-active" else "chip",
+            text = label,
             on = { click = function(u)
                 st.swarmFilter = id
                 actions.redraw(u)
@@ -168,25 +137,25 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
         })
     end
 
-    local tbLeft: { dom.VNode } = {
+    local tools: { dom.VNode } = {
         h("div", "sw-modes", { class = "seg-group" }, {
-            modeBtn("3d", "3D Network"),
-            modeBtn("cards", "Workspace"),
-            modeBtn("table", "Table"),
+            modeButton("3d", "3D"),
+            modeButton("cards", "Cards"),
+            modeButton("table", "Table"),
         }),
     }
-    if mode ~= "3d" then
-        table.insert(tbLeft, h("div", "sw-flts", { class = "row-inline" }, {
-            fltBtn("all", "All"),
-            fltBtn("running", "Running"),
-            fltBtn("ok", "Done"),
-            fltBtn("failed", "Failed"),
+    if st.swarmMode ~= "3d" and not st.inspWide then
+        table.insert(tools, h("div", "sw-flts", { class = "row-inline wrap" }, {
+            filterChip("all", "All"),
+            filterChip("running", "Running"),
+            filterChip("ok", "Done"),
+            filterChip("failed", "Failed or stopped"),
         }))
-        table.insert(tbLeft, h("input", "sw-q", {
+        table.insert(tools, h("input", "sw-q", {
             class = "input input-gsearch",
-            field = st.swarmSearch or "",
+            field = st.swarmSearch,
             fieldStamp = st.searchStamp,
-            attrs = { placeholder = "Filter runs…" },
+            attrs = { placeholder = "Filter agents", ["aria-label"] = "Filter agents" },
             debounce = 70,
             on = { input = function(u, ev)
                 st.swarmSearch = ev.value or ""
@@ -195,477 +164,559 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
         }))
     end
 
-    local toolbar = h("div", "sw-tb", { class = "toolbar" }, {
-        h("div", "sw-tb-l", { class = "row-inline wrap" }, tbLeft),
-        h("div", "sw-tb-r", { class = "row-inline" }, {
-            h("button", "sw-clear", {
-                class = "btn btn-sm",
-                text = "Clear history",
-                on = {
-                    click = function(u)
-                        u.confirm("sw-clear-confirm", {
-                            title = "Clear finished runs?",
-                            message = "Removes completed and failed runs for this project. Active agents stay untouched.",
-                            confirm = "Clear history",
-                            cancel = "Cancel",
-                            destructive = true,
-                        })
-                    end,
-                },
-            }),
-            h("span", "sw-clear-confirm", {
-                on = {
-                    confirm = function(u, ev)
-                        if ev.value == "confirm" then
-                            actions.callTool(u, "ai_hub_clear_runs", { project = snap and snap.vault and snap.vault.activeProject or nil })
-                        end
-                    end,
-                },
-            }),
-        }),
+    return h("div", "sw-tb", { class = "toolbar run-toolbar" }, {
+        h("div", "sw-tb-l", { class = "row-inline wrap run-tools" }, tools),
+        U.buttonEl({ key = "sw-clear", label = inspector.busyLabel(st, "clear", "ai_hub_clear_runs", "Clear history"), tone = "ghost", disabled = inspector.isBusy(st, "clear"), onClick = function(u)
+            local question = { title = "Clear finished runs?", message = "Finished background runs of this project are removed from the list. Running agents stay. Runs with changes you have not applied or discarded are kept.", confirm = "Clear history", cancel = "Cancel", destructive = true }
+            inspector.ask(u, st, question, function(u2)
+                inspector.clearRuns(u2, st, snap, actions)
+            end)
+        end }),
     })
+end
 
-    local leftPane: dom.VNode
-    if mode == "3d" then
-        local vName = snap and snap.vault and snap.vault.project and snap.vault.project.name or "Vault"
-        local vCount = snap and snap.vault and snap.vault.noteCount or 0
-        local canvasItems = swarm3d.buildCanvas(st.cam, allRuns, swarms, mcpsList, ternAgents, readyProvs, tostring(vName), tonumber(vCount) or 0)
-        leftPane = h("div", "sw-stage", { class = "canvas-wrap swarm-wrap" }, {
-            h("div", "sw-3d-canvas", {
-                class = "canvas-stage swarm-stage",
-                canvas = canvasItems,
-                on = {
-                    hover = function(u, ev)
-                        if st.cam.dragging then return end
+local function stageEl(st: any, snap: any, runs: { any }, swarms: { any }, ternAgents: { any }, actions: any): dom.VNode
+    local function hideHint(u: PaneUI)
+        if not st.stageKnown then
+            st.stageKnown = true
+            actions.redraw(u)
+        end
+    end
+
+    local function zoom(u: PaneUI, factor: number)
+        swarm3d.zoomBy(st.cam, factor)
+        hideHint(u)
+        actions.redrawCanvasOnly(u)
+    end
+
+    local mcps: { any } = {}
+    for _, id in U.sortedKeys(snap.mcps) do
+        table.insert(mcps, snap.mcps[id])
+    end
+
+    local vaultName = if snap.vault.project then tostring(snap.vault.project.name) else "Vault"
+    local canvasItems = swarm3d.buildCanvas(st.cam, runs, swarms, mcps, ternAgents, U.readyAccounts(snap), vaultName, tonumber(snap.vault.noteCount) or 0)
+    return h("div", "sw-stage", { class = "canvas-wrap swarm-wrap" }, {
+        h("div", "sw-3d-canvas", {
+            class = "canvas-stage swarm-stage",
+            canvas = canvasItems,
+            on = {
+                hover = function(u, ev)
+                    if st.cam.dragging then return end
+                    local hid = tostring(ev.value or "")
+                    if st.cam.hoverId ~= hid then
+                        st.cam.hoverId = hid
+                        actions.redrawCanvasOnly(u)
+                    end
+                end,
+                pointerdown = function(_u, ev)
+                    if ev.button == "secondary" then return end
+                    st.cam.dragging = true
+                    st.cam.dragPan = (ev.shift == true) or (ev.button == "middle")
+                    st.cam.dragMoved = false
+                    st.cam.startX = ev.x or 0
+                    st.cam.startY = ev.y or 0
+                    st.cam.lastX = ev.x or 0
+                    st.cam.lastY = ev.y or 0
+                end,
+                pointermove = function(u, ev)
+                    local ex, ey = ev.x or 0, ev.y or 0
+                    if st.cam.dragging then
+                        local dx, dy = ex - st.cam.lastX, ey - st.cam.lastY
+                        st.cam.lastX, st.cam.lastY = ex, ey
+                        if not st.cam.dragMoved and math.sqrt((ex - st.cam.startX) ^ 2 + (ey - st.cam.startY) ^ 2) > 4 then
+                            st.cam.dragMoved = true
+                            hideHint(u)
+                            st.cam.autoOrbit = false
+                        end
+
+                        if st.cam.dragMoved then
+                            if st.cam.dragPan then
+                                swarm3d.panBy(st.cam, dx, dy)
+                            else
+                                st.cam.targetYaw -= dx * 0.0085
+                                st.cam.targetPitch = math.clamp(st.cam.targetPitch + dy * 0.0065, -0.15, 1.40)
+                            end
+
+                            actions.redrawCanvasOnly(u)
+                        end
+                    else
                         local hid = tostring(ev.value or "")
+                        if hid == "" then
+                            hid = swarm3d.hitTest(st.cam, ex, ey)
+                        end
+
                         if st.cam.hoverId ~= hid then
                             st.cam.hoverId = hid
                             actions.redrawCanvasOnly(u)
                         end
-                    end,
-                    pointerdown = function(_u, ev)
-                        if ev.button == "secondary" then return end
-                        st.cam.dragging = true
-                        st.cam.dragPan = (ev.shift == true) or (ev.button == "middle")
-                        st.cam.dragMoved = false
-                        st.cam.startX = ev.x or 0
-                        st.cam.startY = ev.y or 0
-                        st.cam.lastX = ev.x or 0
-                        st.cam.lastY = ev.y or 0
-                    end,
-                    pointermove = function(u, ev)
-                        local ex, ey = ev.x or 0, ev.y or 0
-                        if st.cam.dragging then
-                            local dx, dy = ex - st.cam.lastX, ey - st.cam.lastY
-                            st.cam.lastX, st.cam.lastY = ex, ey
-                            if not st.cam.dragMoved and math.sqrt((ex - st.cam.startX) ^ 2 + (ey - st.cam.startY) ^ 2) > 4 then
-                                st.cam.dragMoved = true
-                                st.cam.autoOrbit = false
-                            end
-
-                            if st.cam.dragMoved then
-                                if st.cam.dragPan then
-                                    swarm3d.panBy(st.cam, dx, dy)
-                                else
-                                    st.cam.targetYaw -= dx * 0.0085
-                                    st.cam.targetPitch = math.clamp(st.cam.targetPitch + dy * 0.0065, -0.15, 1.40)
-                                end
-
-                                actions.redrawCanvasOnly(u)
-                            end
-                        else
-                            local hid = tostring(ev.value or "")
-                            if hid == "" then
-                                hid = swarm3d.hitTest(st.cam, ex, ey)
-                            end
-
-                            if st.cam.hoverId ~= hid then
-                                st.cam.hoverId = hid
-                                actions.redrawCanvasOnly(u)
-                            end
-                        end
-                    end,
-                    pointerup = function(u, ev)
-                        if not st.cam.dragging then return end
-                        local moved = st.cam.dragMoved
-                        st.cam.dragging = false
-                        if not moved then
-                            local hitId = tostring(ev.value or "")
-                            if hitId == "" then
-                                hitId = swarm3d.hitTest(st.cam, ev.x or 0, ev.y or 0)
-                            end
-
-                            if string.sub(hitId, 1, 4) == "run:" then
-                                actions.selectRun(u, string.sub(hitId, 5))
-                            elseif string.sub(hitId, 1, 5) == "tern:" then
-                                actions.selectTernAgent(u, string.sub(hitId, 6))
-                            elseif hitId ~= "" then
-                                st.selectedTernPane = nil
-                                swarm3d.focusNode(st.cam, hitId)
-                                actions.redraw(u)
-                            elseif st.cam.selectedId ~= "" or st.selectedTernPane ~= nil then
-                                st.selectedTernPane = nil
-                                st.cam.selectedId = ""
-                                actions.redraw(u)
-                            end
-                        end
-                    end,
-                    dblclick = function(u, ev)
+                    end
+                end,
+                pointerup = function(u, ev)
+                    if not st.cam.dragging then return end
+                    local moved = st.cam.dragMoved
+                    st.cam.dragging = false
+                    if not moved then
                         local hitId = tostring(ev.value or "")
                         if hitId == "" then
                             hitId = swarm3d.hitTest(st.cam, ev.x or 0, ev.y or 0)
                         end
 
-                        if string.sub(hitId, 1, 5) == "tern:" then
-                            u.send("focus_pane", "click", string.sub(hitId, 6))
-                        elseif hitId == "vault" then
-                            actions.setTab(u, "vault")
-                        elseif string.sub(hitId, 1, 4) == "mcp:" then
-                            actions.setTab(u, "mcps")
-                        elseif string.sub(hitId, 1, 5) == "prov:" then
-                            actions.setTab(u, "providers")
-                        elseif hitId == "orch" then
-                            actions.resetSwarmCam(u)
+                        if string.sub(hitId, 1, 4) == "run:" then
+                            actions.selectRun(u, string.sub(hitId, 5))
+                        elseif string.sub(hitId, 1, 5) == "tern:" then
+                            actions.selectTernAgent(u, string.sub(hitId, 6))
+                        elseif hitId ~= "" then
+                            st.selectedTernPane = nil
+                            swarm3d.focusNode(st.cam, hitId)
+                            actions.redraw(u)
+                        elseif st.cam.selectedId ~= "" or st.selectedTernPane ~= nil then
+                            st.selectedTernPane = nil
+                            st.cam.selectedId = ""
+                            actions.redraw(u)
                         end
-                    end,
-                    pointercancel = function()
-                        st.cam.dragging = false
-                    end,
-                    pointerleave = function(u)
-                        if not st.cam.dragging and st.cam.hoverId ~= "" then
-                            st.cam.hoverId = ""
-                            actions.redrawCanvasOnly(u)
-                        end
-                    end,
-                    wheel = function(u, ev)
-                        local dy = ev.dy or 0
-                        swarm3d.zoomBy(st.cam, if dy > 0 then 0.88 else 1.14)
-                        actions.redrawCanvasOnly(u)
-                    end,
-                },
-            }),
-            h("div", "sw-hud", { class = "canvas-hud" }, {
-                h("div", "sw-hud-l", { class = "canvas-hud-grp" }, {
-                    h("span", "sw-leg", { class = "canvas-legend", text = "Click node: Focus · Double-click: Jump/Open · Drag: Orbit · Shift+Drag: Pan · Scroll: Zoom" }),
-                }),
-                h("div", "sw-hud-r", { class = "canvas-hud-grp" }, {
-                    h("button", "sw-c-rst", { class = "btn btn-ghost btn-sm", text = "Reset", on = { click = function(u)
+                    end
+                end,
+                dblclick = function(u, ev)
+                    local hitId = tostring(ev.value or "")
+                    if hitId == "" then
+                        hitId = swarm3d.hitTest(st.cam, ev.x or 0, ev.y or 0)
+                    end
+
+                    if string.sub(hitId, 1, 5) == "tern:" then
+                        u.send("focus_pane", "click", string.sub(hitId, 6))
+                    elseif hitId == "vault" then
+                        actions.setTab(u, "vault")
+                    elseif string.sub(hitId, 1, 4) == "mcp:" then
+                        actions.setTab(u, "mcps")
+                    elseif string.sub(hitId, 1, 5) == "prov:" then
+                        actions.setTab(u, "providers")
+                    elseif hitId == "orch" then
                         actions.resetSwarmCam(u)
-                    end } }),
-                    h("button", "sw-c-top", { class = "btn btn-ghost btn-sm", text = "Top", on = { click = function(u)
-                        swarm3d.setTopView(st.cam)
-                        actions.redraw(u)
-                    end } }),
-                    h("button", "sw-c-orb", { class = if st.cam.autoOrbit then "btn btn-sm is-active" else "btn btn-ghost btn-sm", text = "Orbit", on = { click = function(u)
-                        st.cam.autoOrbit = not st.cam.autoOrbit
-                        actions.redraw(u)
-                    end } }),
-                    h("button", "sw-c-zi", { class = "btn btn-ghost btn-sm", text = "+", on = { click = function(u)
-                        swarm3d.zoomBy(st.cam, 1.2)
+                    end
+                end,
+                pointercancel = function()
+                    st.cam.dragging = false
+                end,
+                pointerleave = function(u)
+                    if not st.cam.dragging and st.cam.hoverId ~= "" then
+                        st.cam.hoverId = ""
                         actions.redrawCanvasOnly(u)
-                    end } }),
-                    h("button", "sw-c-zo", { class = "btn btn-ghost btn-sm", text = "−", on = { click = function(u)
-                        swarm3d.zoomBy(st.cam, 0.82)
-                        actions.redrawCanvasOnly(u)
-                    end } }),
-                }),
-            }),
-        })
-    elseif mode == "cards" then
-        local cards: { dom.VNode } = {}
-        for _, r in runs do
-            local rid = tostring(r.id)
-            local isSel = rid == selId
-            local stCls = if r.status == "running" then "t-live" elseif r.status == "ok" then "t-ok" else "t-bad"
-            if type(st.ctxTargets) == "table" then
-                st.ctxTargets["sw-run-" .. rid] = { kind = "swarm-run", run = r }
-            end
-
-            table.insert(cards, h("div", "sw-card-" .. rid, {
-                class = (if isSel then "card is-selected" else "card") .. (if r.status == "running" then " is-running" else ""),
-                motion = { flip = 220, bounce = 0.05 },
-                on = { click = function(u)
-                    st.selectedRunId = rid
-                    actions.selectRun(u, rid)
-                end },
-            }, {
-                h("div", "sw-ct-" .. rid, { class = "tile-top" }, {
-                    h("span", "sw-cn-" .. rid, { class = "cell-main truncate", text = tostring(r.taskId or r.category or rid) }),
-                    h("span", "sw-cs-" .. rid, { class = "mono " .. stCls, text = tostring(r.status or "") }),
-                }),
-                h("div", "sw-cm-" .. rid, { class = "cell-sub mono truncate", text = tostring(r.provider or "") .. " · " .. tostring(r.model or "default") .. " · " .. U.fmtDuration(r.durationMs) }),
-                h("div", "sw-cp-" .. rid, { class = "cell-sub truncate", text = tostring(r.currentAction or r.promptPreview or "") }),
-            }))
-        end
-
-        if #cards == 0 then
-            table.insert(cards, h("div", "sw-empty-c", { class = "empty-box", text = "No agent runs match in this project. Click + Run agent to launch one." }))
-        end
-
-        leftPane = h("div", "sw-stage", { class = "card-grid" }, cards)
-    else
-        local rows: { dom.VNode } = {
-            h("div", "sw-th", { class = "tbl-head g-runs" }, {
-                h("span", "sw-th1", { text = "Task" }),
-                h("span", "sw-th2", { text = "Category" }),
-                h("span", "sw-th3", { text = "Model" }),
-                h("span", "sw-th4", { text = "Status" }),
-                h("span", "sw-th5", { text = "Time" }),
-                h("span", "sw-th6", { text = "Tokens" }),
-            }),
-        }
-        for _, r in runs do
-            local rid = tostring(r.id)
-            local isSel = rid == selId
-            local tok = if type(r.tokens) == "table" then ((tonumber(r.tokens["in"]) or 0) + (tonumber(r.tokens.cache) or 0) + (tonumber(r.tokens.out) or 0)) else 0
-            local stCls = if r.status == "running" then "t-live" elseif r.status == "ok" then "t-ok" else "t-bad"
-            if type(st.ctxTargets) == "table" then
-                st.ctxTargets["sw-run-" .. rid] = { kind = "swarm-run", run = r }
-            end
-
-            table.insert(rows, h("div", "sw-tr-" .. rid, {
-                class = if isSel then "tbl-row g-runs is-selected" else "tbl-row g-runs",
-                on = { click = function(u)
-                    st.selectedRunId = rid
-                    actions.selectRun(u, rid)
-                end },
-            }, {
-                h("div", "sw-tc1-" .. rid, { class = "cell-main truncate", text = tostring(r.taskId or r.promptPreview or rid) }),
-                h("div", "sw-tc2-" .. rid, { class = "cell-sub mono truncate", text = tostring(r.category or "") }),
-                h("div", "sw-tc3-" .. rid, { class = "cell-sub mono truncate", text = tostring(r.model or "") }),
-                h("div", "sw-tc4-" .. rid, { class = "mono " .. stCls, text = tostring(r.status or "") }),
-                h("div", "sw-tc5-" .. rid, { class = "mono cell-sub", text = U.fmtDuration(r.durationMs) }),
-                h("div", "sw-tc6-" .. rid, { class = "mono cell-sub", text = U.fmtCompact(tok) }),
-            }))
-        end
-
-        if #runs == 0 then
-            table.insert(rows, h("div", "sw-empty-t", { class = "empty-box", text = "No runs match for this project." }))
-        end
-
-        leftPane = h("div", "sw-stage", { class = "tbl stage-scroll" }, rows)
-    end
-
-    local inspTab = st.inspTab or "timeline"
-    local inspBodyKids: { dom.VNode } = {}
-    local inspTitle = "Inspector"
-    local inspSub = "Select an agent"
-    if selTern ~= nil then
-        local tPid = tostring(selTern.pane)
-        local tState = if selTern.state == "working" or selTern.busy == true then "working" elseif selTern.state == "waiting_input" then "waiting for input" else tostring(selTern.state or "idle")
-        local tModel = tostring(selTern.model or "")
-        local tCwd = tostring(selTern.cwd or "")
-        local tTab = tostring(selTern.tabName or "")
-        local tMsg = tostring(selTern.lastMessage or "")
-        inspTitle = tostring(selTern.label or (tostring(selTern.command or "omp") .. " #" .. tPid))
-        inspSub = "Tern pane #" .. tPid .. " · " .. tState
-        local tCmd = tostring(selTern.command or "omp")
-        local tPaneTitle = tostring(selTern.paneTitle or "")
-        local tMetaSub = if tTab ~= "" then ("Tab: " .. tTab) elseif tPaneTitle ~= "" and tPaneTitle ~= inspTitle and string.lower(tPaneTitle) ~= string.lower(tCmd) then tPaneTitle else (tCmd .. " · " .. tState)
-        table.insert(inspBodyKids, h("div", "sw-ta-meta", { class = "kv-row" }, {
-            h("div", "sw-ta-m1", { class = "kv-info" }, {
-                h("div", "sw-ta-m1t", { class = "mono truncate", text = if tModel ~= "" then tModel else tostring(selTern.command or "omp") }),
-                h("div", "sw-ta-m1d", { class = "cell-sub mono truncate", text = tMetaSub }),
-            }),
-            h("div", "sw-ta-acts", { class = "row-inline" }, {
-                h("button", "sw-ta-jump", {
-                    class = "btn btn-primary btn-sm",
-                    text = "Focus in Tern",
-                    on = { click = function(u) u.send("focus_pane", "click", tPid) end },
-                }),
-            }),
-        }))
-        if tCwd ~= "" then
-            table.insert(inspBodyKids, h("div", "sw-ta-cwd", { class = "kv-row" }, {
-                h("div", "sw-ta-c1", { class = "kv-info" }, {
-                    h("div", "sw-ta-cl", { class = "sec-label", text = "WORKSPACE" }),
-                    h("div", "sw-ta-cv", { class = "cell-sub mono truncate", text = tCwd }),
-                }),
-                h("button", "sw-ta-cp", {
-                    class = "btn btn-ghost btn-sm",
-                    text = "Copy",
-                    on = { click = function(u) u.send("copy_text", "click", tCwd) end },
-                }),
-            }))
-        end
-
-        if tMsg ~= "" then
-            table.insert(inspBodyKids, h("div", "sw-ta-ml", { class = "sec-label mt-8", text = "LAST ASSISTANT MESSAGE" }))
-            table.insert(inspBodyKids, h("pre", "sw-ta-msg", { class = "pre-box", text = tMsg }))
-        else
-            table.insert(inspBodyKids, h("div", "sw-ta-hint", { class = "cell-sub is-wrap", text = "Double-click this node in the 3D viewer or click Focus in Tern to jump directly to this pane." }))
-        end
-    elseif not detail then
-        table.insert(inspBodyKids, h("div", "sw-in-none", { class = "empty-box", text = "Select an agent node or run to inspect its live steps, output, and prompt." }))
-    else
-        inspTitle = tostring(detail.taskId or detail.category or detail.id)
-        inspSub = tostring(detail.id) .. " · " .. tostring(detail.status or "") .. " · " .. U.fmtDuration(detail.durationMs)
-        local rid = tostring(detail.id)
-        local tok = detail.tokens or {}
-        table.insert(inspBodyKids, h("div", "sw-in-meta", { class = "kv-row" }, {
-            h("div", "sw-in-m1", { class = "kv-info" }, {
-                h("div", "sw-in-m1t", { class = "mono truncate", text = tostring(detail.provider or "") .. "/" .. tostring(detail.profile or "default") .. " · " .. tostring(detail.model or "default") }),
-                h("div", "sw-in-m1d", { class = "cell-sub mono", text = U.fmtCompact(tok["in"]) .. " in / " .. U.fmtCompact(tok.cache) .. " cache / " .. U.fmtCompact(tok.out) .. " out · " .. U.fmtUsd(detail.costUsd) }),
-            }),
-            h("div", "sw-in-acts", { class = "row-inline" }, {
-                if detail.status == "running"
-                    then h("button", "sw-in-stop", {
-                        class = "btn btn-danger btn-sm",
-                        text = "Stop",
-                        on = { click = function(u) actions.callTool(u, "ai_hub_stop_run", { id = rid, project = snap and snap.vault and snap.vault.activeProject or nil }) end },
-                    })
-                    else h("button", "sw-in-rerun", {
-                        class = "btn btn-sm",
-                        text = "Re-run",
-                        on = {
-                            click = function(u)
-                                st.setDraft("swarm:cat", tostring(detail.category or "auto"))
-                                st.setDraft("swarm:task", tostring(detail.taskId or ""))
-                                st.setDraft("swarm:prompt", tostring(detail.prompt or detail.promptPreview or ""))
-                                actions.openModal(u, "swarm-new")
-                            end,
-                        },
-                    }),
-                if detail.sessionId and tostring(detail.sessionId) ~= ""
-                    then h("button", "sw-in-sid", {
-                        class = "btn btn-ghost btn-sm",
-                        text = "Copy ID",
-                        on = { click = function(u) u.send("copy_text", "click", tostring(detail.sessionId)) end },
-                    })
-                    else h("span", "sw-in-s0", {}),
-            }),
-        }))
-
-        table.insert(inspBodyKids, h("div", "sw-in-tabs", { class = "seg-group" }, {
-            h("button", "sw-it-tl", { class = if inspTab == "timeline" then "seg-btn is-active" else "seg-btn", text = "Timeline", on = { click = function(u)
-                st.inspTab = "timeline"
-                actions.redraw(u)
-            end } }),
-            h("button", "sw-it-out", { class = if inspTab == "output" then "seg-btn is-active" else "seg-btn", text = "Output", on = { click = function(u)
-                st.inspTab = "output"
-                actions.redraw(u)
-            end } }),
-            h("button", "sw-it-pr", { class = if inspTab == "prompt" then "seg-btn is-active" else "seg-btn", text = "Prompt", on = { click = function(u)
-                st.inspTab = "prompt"
-                actions.redraw(u)
-            end } }),
-        }))
-
-        if inspTab == "timeline" then
-            local steps = if type(detail.steps) == "table" then detail.steps else {}
-            if #steps == 0 then
-                table.insert(inspBodyKids, h("div", "sw-no-st", { class = "cell-sub", text = tostring(detail.currentAction or "No step trace recorded.") }))
-            else
-                for i = #steps, math.max(1, #steps - 24), -1 do
-                    local sp = steps[i]
-                    local at = tostring(sp.at or "")
-                    local shortAt = if #at >= 19 then string.sub(at, 12, 19) else at
-                    table.insert(inspBodyKids, h("div", "sw-stp-" .. tostring(i), { class = "step-row" }, {
-                        h("div", "sw-stpt-" .. tostring(i), { class = "row-inline" }, {
-                            h("span", "sw-stpa-" .. tostring(i), { class = "mono t-dim", text = shortAt }),
-                            h("span", "sw-stpk-" .. tostring(i), { class = "tag", text = tostring(sp.tool or sp.kind or "step") }),
-                        }),
-                        h("div", "sw-stpm-" .. tostring(i), { class = "cell-sub", text = tostring(sp.text or sp.detail or "") }),
-                    }))
-                end
-            end
-        elseif inspTab == "output" then
-            table.insert(inspBodyKids, h("pre", "sw-out-pre", { class = "pre-box", text = tostring(detail.outputTail or "(no output captured)") }))
-        else
-            table.insert(inspBodyKids, h("pre", "sw-pr-pre", { class = "pre-box", text = tostring(detail.prompt or detail.promptPreview or "(no prompt)") }))
-        end
-    end
-
-    local inspector = h("div", "sw-insp", {
-        class = "inspector",
-    }, {
-        h("div", "sw-ih", { class = "insp-head" }, {
-            h("div", "sw-ih-t", { class = "cell-main truncate", text = inspTitle }),
-            h("div", "sw-ih-s", { class = "cell-sub mono", text = inspSub }),
+                    end
+                end,
+                wheel = function(u, ev)
+                    zoom(u, if (ev.dy or 0) > 0 then 0.88 else 1.14)
+                end,
+            },
         }),
-        h("div", "sw-ib", { class = "insp-body" }, inspBodyKids),
+        h("div", "sw-hud", { class = "canvas-hud" }, {
+            h("span", "sw-leg", { class = if st.stageKnown then "stage-hint is-known" else "stage-hint", text = "Drag to turn, scroll to zoom" }),
+            h("div", "sw-hud-r", { class = "canvas-hud-grp" }, {
+                h("button", "sw-c-rst", { class = "btn btn-ghost btn-sm", text = "Reset", on = { click = function(u)
+                    actions.resetSwarmCam(u)
+                end } }),
+                h("button", "sw-c-top", { class = "btn btn-ghost btn-sm", text = "Top", on = { click = function(u)
+                    swarm3d.setTopView(st.cam)
+                    actions.redraw(u)
+                end } }),
+                h("button", "sw-c-orb", { class = if st.cam.autoOrbit then "btn btn-sm is-active" else "btn btn-ghost btn-sm", text = "Orbit", on = { click = function(u)
+                    st.cam.autoOrbit = not st.cam.autoOrbit
+                    actions.redraw(u)
+                end } }),
+                h("button", "sw-c-zi", { class = "btn btn-ghost btn-sm", text = "+", on = { click = function(u)
+                    zoom(u, 1.2)
+                end } }),
+                h("button", "sw-c-zo", { class = "btn btn-ghost btn-sm", text = "−", on = { click = function(u)
+                    zoom(u, 0.82)
+                end } }),
+            }),
+        }),
     })
+end
 
-    local split = h("div", "sw-split", { class = "studio-split" }, { leftPane, inspector })
-    local out: { dom.VNode } = { strip, ternBar, toolbar, split }
-
-    if st.modal == "swarm-new" then
-        local catKeys = U.sortedKeys(snap and snap.categories or {})
-        local curCat = st.draft("swarm:cat", "auto")
-        local catChips: { dom.VNode } = {
-            h("button", "swn-cat-auto", {
-                class = if curCat == "auto" then "chip is-active" else "chip",
-                text = "auto",
-                on = { click = function(u)
-                    st.setDraft("swarm:cat", "auto")
-                    actions.redraw(u)
-                end },
-            }),
-        }
-        for i = 1, math.min(14, #catKeys) do
-            local cid = catKeys[i]
-            table.insert(catChips, h("button", "swn-cat-" .. cid, {
-                class = if curCat == cid then "chip is-active" else "chip",
-                text = cid,
-                on = { click = function(u)
-                    st.setDraft("swarm:cat", cid)
-                    actions.redraw(u)
-                end },
-            }))
-        end
-
-        local eff = st.draft("swarm:effort", "balanced")
-        table.insert(out, U.modalEl("m-swn", "Run Agent", "Launch a background worker scoped to this project's Vault.", {
-            h("div", "swn-cg", { class = "field" }, {
-                h("label", "swn-cl", { class = "field-label", text = "Category" }),
-                h("div", "swn-cr", { class = "chip-row" }, catChips),
-            }),
-            h("div", "swn-eg", { class = "field" }, {
-                h("label", "swn-el", { class = "field-label", text = "Effort" }),
-                h("div", "swn-er", { class = "chip-row" }, {
-                    h("button", "swn-ef-fast", { class = if eff == "fast" then "chip is-active" else "chip", text = "fast", on = { click = function(u)
-                        st.setDraft("swarm:effort", "fast")
-                        actions.redraw(u)
-                    end } }),
-                    h("button", "swn-ef-bal", { class = if eff == "balanced" then "chip is-active" else "chip", text = "balanced", on = { click = function(u)
-                        st.setDraft("swarm:effort", "balanced")
-                        actions.redraw(u)
-                    end } }),
-                    h("button", "swn-ef-deep", { class = if eff == "deep" then "chip is-active" else "chip", text = "deep", on = { click = function(u)
-                        st.setDraft("swarm:effort", "deep")
-                        actions.redraw(u)
-                    end } }),
-                }),
-            }),
-            U.fieldEl("swn-task", "Task label (optional)", st.draft("swarm:task", ""), st.modalStamp, "e.g. refactor-auth", function(v) st.setDraft("swarm:task", v) end),
-            U.fieldEl("swn-prompt", "Prompt", st.draft("swarm:prompt", ""), st.modalStamp, "Describe what this agent should investigate or build…", function(v) st.setDraft("swarm:prompt", v) end, { multiline = true }),
-        }, {
-            h("button", "swn-cancel", { class = "btn btn-sm", text = "Cancel", on = { click = function(u) actions.closeModal(u) end } }),
-            h("button", "swn-go", {
-                class = "btn btn-primary btn-sm",
-                text = "Launch agent",
-                on = {
-                    click = function(u)
-                        local pr = U.trim(st.draft("swarm:prompt", ""))
-                        if pr == "" then return end
-                        local args: { [string]: any } = {
-                            prompt = pr,
-                            category = st.draft("swarm:cat", "auto"),
-                            effort = st.draft("swarm:effort", "balanced"),
-                            project = snap and snap.vault and snap.vault.activeProject or nil,
-                            cwd = snap and snap.vault and snap.vault.project and snap.vault.project.workspacePath or nil,
-                        }
-                        local tid = U.trim(st.draft("swarm:task", ""))
-                        if tid ~= "" then args.taskId = tid end
-                        actions.closeModal(u)
-                        actions.callTool(u, "ai_hub_launch_run", args)
-                    end,
-                },
-            }),
-        }, function(u) actions.closeModal(u) end, st.closingModal))
+local function marksEl(key: string, run: any): { dom.VNode }
+    local marks: { dom.VNode } = {}
+    if type(run.worktree) == "table" and run.worktree.canApply then
+        table.insert(marks, h("span", key .. "-r", { class = "run-mark is-review", text = "Changes to review" }))
+    elseif type(run.worktree) == "table" and run.worktree.state == "active" then
+        table.insert(marks, h("span", key .. "-r", { class = "run-mark", text = "Isolated copy" }))
     end
 
-    return out
+    if type(run.fallbackFrom) == "table" and #run.fallbackFrom > 0 then
+        local left = inspector.modelName(run.fallbackFrom[1].selector)
+        table.insert(marks, h("span", key .. "-m", { class = "run-mark is-moved", text = "Moved from " .. left, attrs = { title = tostring(run.fallbackFrom[1].reason or "") } }))
+    end
+
+    return marks
+end
+
+local function summaryText(run: any): string
+    if run.status == "running" then
+        return tostring(run.currentAction or "Starting")
+    elseif run.status ~= "ok" and type(run.errorReason) == "string" and run.errorReason ~= "" then
+        return run.errorReason
+    end
+
+    return tostring(run.promptPreview or "")
+end
+
+local function cardEl(st: any, run: any, actions: any): dom.VNode
+    local id = tostring(run.id)
+    local word, wordClass = inspector.statusWord(run.status)
+    local kids: { dom.VNode } = {
+        h("div", "sw-ct-" .. id, { class = "tile-top" }, {
+            h("span", "sw-cn-" .. id, { class = "cell-main truncate", text = inspector.runName(run), attrs = { title = inspector.runName(run) } }),
+            h("span", "sw-cs-" .. id, { class = "run-word " .. wordClass, text = word }),
+        }),
+        h("div", "sw-cm-" .. id, { class = "cell-sub truncate", text = tostring(run.model or "") .. " · " .. U.runDuration(run) }),
+        h("div", "sw-cp-" .. id, { class = "run-card-text", text = summaryText(run) }),
+    }
+    local marks = marksEl("sw-ck-" .. id, run)
+    if #marks > 0 then
+        table.insert(kids, h("div", "sw-cq-" .. id, { class = "run-marks" }, marks))
+    end
+
+    st.ctxTargets["sw-card-" .. id] = { kind = "run", runId = id }
+    return h("button", "sw-card-" .. id, {
+        class = if st.selectedTernPane == nil and st.selectedRunId == id then "card run-card is-selected" else "card run-card",
+        on = { click = function(u) actions.selectRun(u, id) end },
+    }, kids)
+end
+
+local function rowEl(st: any, run: any, actions: any): dom.VNode
+    local id = tostring(run.id)
+    local word, wordClass = inspector.statusWord(run.status)
+    local name: { dom.VNode } = { h("div", "sw-tn-" .. id, { class = "cell-main truncate", text = inspector.runName(run), attrs = { title = inspector.runName(run) } }) }
+    local marks = marksEl("sw-tk-" .. id, run)
+    if #marks > 0 then
+        table.insert(name, h("div", "sw-tq-" .. id, { class = "run-marks" }, marks))
+    end
+
+    st.ctxTargets["sw-tr-" .. id] = { kind = "run", runId = id }
+    return h("button", "sw-tr-" .. id, {
+        class = if st.selectedTernPane == nil and st.selectedRunId == id then "tbl-row g-swarm is-selected" else "tbl-row g-swarm",
+        on = { click = function(u) actions.selectRun(u, id) end },
+    }, {
+        h("div", "sw-tca-" .. id, { class = "run-cell" }, name),
+        h("div", "sw-tcb-" .. id, { class = "run-word " .. wordClass, text = word }),
+        h("div", "sw-tcc-" .. id, { class = "cell-sub truncate is-model", text = tostring(run.model or ""), attrs = { title = tostring(run.model or "") } }),
+        h("div", "sw-tcd-" .. id, { class = "cell-sub mono", text = U.runDuration(run) }),
+        h("div", "sw-tce-" .. id, { class = "cell-sub mono is-tokens", text = U.fmtCompact(tokenCount(run)) }),
+    })
+end
+
+local function groupHeadEl(st: any, snap: any, swarm: any, actions: any): dom.VNode
+    local id = tostring(swarm.id)
+    local word, wordClass = inspector.statusWord(swarm.status)
+    local kids: { dom.VNode } = {
+        h("span", "sw-gn-" .. id, { class = "run-group-name", text = inspector.swarmName(swarm), attrs = { title = inspector.swarmName(swarm) } }),
+        h("span", "sw-gs-" .. id, { class = "run-word " .. wordClass, text = word }),
+        h("span", "sw-gp-" .. id, { class = "cell-sub", text = inspector.swarmProgress(snap, swarm) }),
+    }
+    if swarm.status == "running" then
+        table.insert(kids, U.buttonEl({ key = "sw-gx-" .. id, label = inspector.busyLabel(st, inspector.swarmKey(swarm), "ai_hub_stop_run", "Stop swarm"), disabled = inspector.isBusy(st, inspector.swarmKey(swarm)), onClick = function(u)
+            inspector.ask(u, st, inspector.stopSwarmQuestion(swarm), function(u2) inspector.stopSwarm(u2, st, snap, actions, swarm) end)
+        end }))
+    end
+
+    st.ctxTargets["sw-group-" .. id] = { kind = "swarm", swarmId = swarm.id }
+    return h("div", "sw-group-" .. id, { class = "run-group" }, kids)
+end
+
+local function groupedEls(st: any, snap: any, runs: { any }, actions: any, itemEl: (any, any, any) -> dom.VNode): { dom.VNode }
+    local order: { string } = {}
+    local groups: { [string]: { swarm: any, items: { dom.VNode } } } = {}
+    for _, run in runs do
+        local swarm = inspector.findSwarm(snap, run.swarmId)
+        local id = if swarm then tostring(swarm.id) else ""
+        if not groups[id] then
+            groups[id] = { swarm = swarm, items = {} }
+            table.insert(order, id)
+        end
+
+        table.insert(groups[id].items, itemEl(st, run, actions))
+    end
+
+    local nodes: { dom.VNode } = {}
+    for _, id in order do
+        local group = groups[id]
+        if group.swarm then
+            table.insert(nodes, groupHeadEl(st, snap, group.swarm, actions))
+        elseif #order > 1 then
+            table.insert(nodes, h("div", "sw-single", { class = "run-group" }, { h("span", "sw-single-n", { class = "run-group-name", text = "Single agents" }) }))
+        end
+
+        for _, item in group.items do
+            table.insert(nodes, item)
+        end
+    end
+
+    return nodes
+end
+
+local function listEl(st: any, snap: any, runs: { any }, actions: any): dom.VNode
+    if #runs == 0 then
+        return h("div", "sw-stage", { class = "run-stage stage-scroll" }, {
+            U.emptyEl("sw-nomatch", "No agent matches", "Nothing in this project fits the filter.", { { key = "sw-unfilter", label = "Clear filter", onClick = clearFilter(st, actions) } }),
+        })
+    end
+
+    if st.swarmMode == "cards" then
+        return h("div", "sw-stage", { class = "run-stage card-grid run-cards" }, groupedEls(st, snap, runs, actions, cardEl))
+    end
+
+    local rows = groupedEls(st, snap, runs, actions, rowEl)
+    table.insert(rows, 1, h("div", "sw-th", { class = "tbl-head g-swarm" }, {
+        h("span", "sw-th1", { text = "Agent" }),
+        h("span", "sw-th2", { text = "Status" }),
+        h("span", "sw-th3", { class = "is-model", text = "Model" }),
+        h("span", "sw-th4", { text = "Time" }),
+        h("span", "sw-th5", { class = "is-tokens", text = "Tokens" }),
+    }))
+    return h("div", "sw-stage", { class = "run-stage stage-scroll run-table" }, rows)
+end
+
+local function changeChoice(st: any, name: string, value: string)
+    st.setDraft(st.launch.slot .. name, value)
+    st.setDraft(st.launch.slot .. "edited", "1")
+end
+
+local function choiceChip(st: any, actions: any, key: string, draft: string, chosen: string, value: string, label: string, title: string?): dom.VNode
+    local isOn = chosen == value
+    return h("button", key, {
+        class = if isOn then "chip is-active" else "chip",
+        text = label,
+        attrs = { ["aria-pressed"] = if isOn then "true" else "false", title = title or label },
+        on = { click = function(u)
+            changeChoice(st, draft, value)
+            actions.redraw(u)
+        end },
+    })
+end
+
+local function routeGroups(categories: any): { { name: string, ids: { string } } }
+    local byGroup: { [string]: { string } } = {}
+    for _, id in U.sortedKeys(categories) do
+        local group = tostring(categories[id].group or "custom")
+        group = if GROUP_NAMES[group] then group else "custom"
+        byGroup[group] = byGroup[group] or {}
+        table.insert(byGroup[group], id)
+    end
+
+    local groups: { { name: string, ids: { string } } } = {}
+    for _, group in { "custom", table.unpack(GROUP_ORDER) } do
+        if byGroup[group] then
+            table.insert(groups, { name = GROUP_NAMES[group], ids = byGroup[group] })
+        end
+    end
+
+    return groups
+end
+
+local function routeEl(st: any, snap: any, actions: any): dom.VNode
+    local chosen = st.draft(st.launch.slot .. "cat", "auto")
+    local categories = snap.categories
+    local rows: { dom.VNode } = {
+        h("div", "swn-auto", { class = "route-row" }, { choiceChip(st, actions, "swn-cat-auto", "cat", chosen, "auto", "Auto", "Prism picks the route that fits your prompt") }),
+    }
+    for index, group in routeGroups(categories) do
+        local chips: { dom.VNode } = {}
+        for _, id in group.ids do
+            local category = categories[id]
+            table.insert(chips, choiceChip(st, actions, "swn-cat-" .. id, "cat", chosen, id, id, tostring(category.label or id)))
+        end
+
+        table.insert(rows, h("div", "swn-g-" .. tostring(index), { class = "route-row" }, {
+            h("span", "swn-gl-" .. tostring(index), { class = "route-group", text = group.name }),
+            h("div", "swn-gc-" .. tostring(index), { class = "chip-row" }, chips),
+        }))
+    end
+
+    local category = categories[chosen]
+    local hint = "Prism picks the route that fits your prompt."
+    if category then
+        local modelName = if type(category.primary) == "table" then tostring(category.primary.model or "") else ""
+        hint = tostring(category.description or category.label or chosen) .. ". " .. (if modelName ~= "" then "Runs on " .. modelName .. "." else "This route has no model yet.")
+    end
+
+    table.insert(rows, h("div", "swn-chint", { class = "field-hint", text = hint }))
+    table.insert(rows, 1, h("div", "swn-cl", { class = "field-label", text = "Route" }))
+    return h("div", "swn-cg", { class = "field" }, rows)
+end
+
+local function effortEl(st: any, actions: any): dom.VNode
+    local chosen = st.draft(st.launch.slot .. "effort", "")
+    local chips = {
+        choiceChip(st, actions, "swn-ef-route", "effort", chosen, "", if st.launch.retryId then "as before" else "set by the route"),
+        choiceChip(st, actions, "swn-ef-fast", "effort", chosen, "fast", "fast"),
+        choiceChip(st, actions, "swn-ef-balanced", "effort", chosen, "balanced", "balanced"),
+        choiceChip(st, actions, "swn-ef-deep", "effort", chosen, "deep", "deep"),
+    }
+    if chosen ~= "" and chosen ~= "fast" and chosen ~= "balanced" and chosen ~= "deep" then
+        table.insert(chips, choiceChip(st, actions, "swn-ef-other", "effort", chosen, chosen, chosen))
+    end
+
+    return h("div", "swn-eg", { class = "field" }, {
+        h("div", "swn-el", { class = "field-label", text = "Effort" }),
+        h("div", "swn-er", { class = "chip-row" }, chips),
+    })
+end
+
+local function isolatedEl(st: any, actions: any): dom.VNode
+    local isOn = st.draft(st.launch.slot .. "isolated", "0") == "1"
+    return h("div", "swn-iso", { class = "run-switch" }, {
+        h("div", "swn-iso-t", { class = "run-switch-text" }, {
+            h("div", "swn-iso-l", { class = "field-label", text = "Work in an isolated copy" }),
+            h("div", "swn-iso-h", { class = "field-hint", text = "The agent edits a separate copy of the git repository and you decide what to apply. Files ignored by git, such as node_modules, are not copied." }),
+        }),
+        U.switchEl("swn-iso-s", isOn, function(u)
+            changeChoice(st, "isolated", if isOn then "0" else "1")
+            actions.redraw(u)
+        end),
+    })
+end
+
+local function launch(u: PaneUI, st: any, snap: any, actions: any)
+    local slot = st.launch.slot
+    local retryId = st.launch.retryId
+    local prompt = st.draft(slot .. "prompt", "")
+    local args: { [string]: any } = { project = snap.vault.activeProject, category = st.draft(slot .. "cat", "auto"), worktree = st.draft(slot .. "isolated", "0") == "1" }
+    local effort = st.draft(slot .. "effort", "")
+    if effort ~= "" then
+        args.effort = effort
+    end
+
+    if retryId then
+        args.id = retryId
+    else
+        local task = U.trim(st.draft(slot .. "task", ""))
+        if task ~= "" then
+            args.taskId = task
+        end
+
+        args.cwd = snap.vault.project and snap.vault.project.workspacePath or nil
+    end
+
+    local stamp = st.modalStamp
+    local function forgetLaunched()
+        if st.draft(slot .. "prompt", "") ~= prompt then
+            return
+        end
+
+        if st.modal == "swarm-new" and st.launch.slot == slot and st.modalStamp ~= stamp then
+            st.clearDraftPrefix(slot)
+            st.modalStamp += 1
+        else
+            st.setDraft(slot .. "launched", "1")
+        end
+    end
+
+    local function send(onAnswer: U.OnAnswer)
+        actions.callToolWithText(u, if retryId then "ai_hub_retry_run" else "ai_hub_launch_run", args, "prompt", prompt, function(ui, answer)
+            st.launching[slot] = nil
+            onAnswer(ui, answer)
+        end)
+    end
+
+    st.launching[slot] = true
+    setup.sendAll(u, st, actions, { send }, { onDone = forgetLaunched })
+    if retryId then
+        actions.reloadRunView(u)
+    end
+end
+
+local function promptEl(st: any, model: any, actions: any): dom.VNode
+    local slot = st.launch.slot
+    if st.draft(slot .. "wait", "") == "1" then
+        local view = model.runView
+        if type(view) == "table" and view.id == st.launch.retryId and view.error and not view.loading then
+            return U.noticeEl("swn-noprompt", "bad", "The full prompt could not be loaded", tostring(view.error), {
+                { key = "swn-reload", label = "Try again", onClick = function(u) actions.reloadRunView(u) end },
+            })
+        end
+
+        return U.loadingEl("swn-loading", "Loading the full prompt…")
+    end
+
+    return U.fieldEl("swn-prompt", "Prompt", st.draft(slot .. "prompt", ""), st.modalStamp, "What should this agent find out or build?", function(value, u)
+        local wasEmpty = U.trim(st.draft(slot .. "prompt", "")) == ""
+        changeChoice(st, "prompt", value)
+        if wasEmpty ~= (U.trim(value) == "") then
+            actions.redraw(u)
+        end
+    end, { multiline = true })
+end
+
+local function launchDialog(st: any, snap: any, model: any, actions: any): dom.VNode
+    st.launching = st.launching or {}
+    inspector.takeFullPrompt(st, model)
+    local slot = st.launch.slot
+    local isRetry = st.launch.retryId ~= nil
+    local isWaiting = st.draft(slot .. "wait", "") == "1"
+    local isEmpty = not isWaiting and U.trim(st.draft(slot .. "prompt", "")) == ""
+    local isSending = st.launching[slot] == true
+    local function close(u: PaneUI)
+        actions.closeModal(u)
+    end
+
+    local body: { dom.VNode } = { promptEl(st, model, actions), routeEl(st, snap, actions), effortEl(st, actions), isolatedEl(st, actions) }
+    if not isRetry then
+        table.insert(body, U.fieldEl("swn-task", "Name (optional)", st.draft(slot .. "task", ""), st.modalStamp, "refactor-auth", function(value) changeChoice(st, "task", value) end))
+    end
+
+    local title = if isRetry then "Edit and retry " .. tostring(st.launch.retryName) else "Run agent"
+    local sub = if isRetry then "Starts a new run. The old one stays in the list." else "Works in the background on this project."
+    local goLabel = if isSending then "Starting…" elseif isRetry then "Start new run" else "Launch agent"
+    local foot: { dom.VNode } = {
+        h("div", "swn-why", { class = "field-hint", text = if isEmpty then "Write a prompt to start the agent." else "" }),
+        h("div", "swn-acts", { class = "row-inline" }, {
+            U.buttonEl({ key = "swn-cancel", label = "Cancel", onClick = close }),
+            U.buttonEl({ key = "swn-go", label = goLabel, tone = "primary", disabled = isEmpty or isWaiting or isSending or st.closingModal, onClick = function(u) launch(u, st, snap, actions) end }),
+        }),
+    }
+    setup.addSaveError(st, foot, "swn-err", "The agent was not started")
+    return U.modalEl("m-swn", title, sub, body, foot, close, st.closingModal, nil, if isWaiting then nil else "swn-prompt-i")
+end
+
+function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
+    local summary = snap.runsSummary or {}
+    local runs = listOf(summary.runs)
+    local ternAgents = listOf(model.ternAgents)
+    dropClosedPane(st, ternAgents)
+
+    local nodes: { dom.VNode } = {}
+    local setupEl = setup.render(st, snap, model, actions)
+    if setupEl then
+        table.insert(nodes, setupEl)
+    end
+
+    if #ternAgents > 0 then
+        table.insert(nodes, ternBarEl(st, ternAgents, actions))
+    end
+
+    if #runs > 0 then
+        table.insert(nodes, statsEl(summary, runs))
+        table.insert(nodes, toolbarEl(st, snap, actions))
+    elseif not setupEl and #ternAgents == 0 then
+        table.insert(nodes, U.emptyEl("sw-none", "No agents have run in this project", "Start one here, or let OMP start them while you work. They all show up on this page.", {
+            { key = "sw-first", label = "Run agent", tone = "primary", onClick = function(u)
+                inspector.openLaunch(u, st, actions)
+            end },
+        }))
+    end
+
+    if #runs > 0 or (#ternAgents > 0 and not setupEl) then
+        local stage = if st.swarmMode == "3d" or #runs == 0 then stageEl(st, snap, runs, listOf(summary.swarms), ternAgents, actions) else listEl(st, snap, filterRuns(st, runs), actions)
+        local panel = inspector.render(st, snap, model, actions)
+        table.insert(nodes, h("div", "sw-split", { class = "run-split" }, if st.inspWide then { panel } else { stage, panel }))
+    end
+
+    table.insert(nodes, inspector.askAnchor(st))
+    if st.modal == "swarm-new" then
+        table.insert(nodes, launchDialog(st, snap, model, actions))
+    end
+
+    return nodes
 end
 
 return M

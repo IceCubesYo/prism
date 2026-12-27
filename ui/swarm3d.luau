@@ -1,3 +1,5 @@
+local inspector = require("run_inspector")
+
 local M = {}
 
 local TAU = math.pi * 2
@@ -17,8 +19,6 @@ local GRID_STEP = 70
 local NEAR = 12
 local DIST_MIN = 240
 local DIST_MAX = 1150
-local PITCH_MIN = -0.15
-local PITCH_MAX = 1.40
 local DEF_YAW = -0.58
 local DEF_PITCH = 0.42
 local DEF_DIST = 610
@@ -42,6 +42,8 @@ export type Cam = {
     targetTy: number,
     targetTz: number,
     autoOrbit: boolean,
+    resting: boolean,
+    pulsing: boolean,
     t: number,
     hoverId: string,
     selectedId: string,
@@ -71,6 +73,8 @@ function M.newCam(): Cam
         targetTy = -16,
         targetTz = 0,
         autoOrbit = true,
+        resting = false,
+        pulsing = false,
         t = 0,
         hoverId = "",
         selectedId = "",
@@ -131,9 +135,23 @@ function M.zoomBy(cam: Cam, factor: number)
     cam.targetDist = math.clamp(cam.targetDist / factor, DIST_MIN, DIST_MAX)
 end
 
+local function isEasing(cam: Cam): boolean
+    local turn = math.max(math.abs(cam.targetYaw - cam.yaw), math.abs(cam.targetPitch - cam.pitch))
+    local shift = math.max(math.abs(cam.targetDist - cam.dist), math.abs(cam.targetTx - cam.tx), math.abs(cam.targetTy - cam.ty), math.abs(cam.targetTz - cam.tz))
+    return turn > 0.0008 or shift > 0.3
+end
+
+function M.frameMs(cam: Cam): number
+    if cam.dragging or (cam.autoOrbit and not cam.resting) or isEasing(cam) then
+        return 24
+    end
+
+    return if cam.pulsing then 80 else 0
+end
+
 function M.step(cam: Cam, dt: number)
     cam.t += dt
-    if cam.autoOrbit and not cam.dragging then
+    if cam.autoOrbit and not cam.dragging and not cam.resting then
         cam.targetYaw += dt * 0.14
     end
 
@@ -201,7 +219,9 @@ local function hexRgba(r: number, g: number, b: number, a: number): string
 end
 
 local function toneRgb(tone: string): (number, number, number)
-    if tone == "run" or tone == "ok" then
+    if tone == "run" then
+        return 168, 106, 244
+    elseif tone == "ok" then
         return 62, 198, 138
     elseif tone == "accent" then
         return 76, 166, 232
@@ -339,7 +359,8 @@ function M.buildCanvas(cam: Cam, runs: { any }, swarms: { any }, mcps: { any }, 
         seed: number,
         parent: string?,
         active: boolean,
-        dashed: boolean,
+        isolated: boolean?,
+        flat: boolean?,
         vis: boolean,
         px: number,
         py: number,
@@ -368,6 +389,8 @@ function M.buildCanvas(cam: Cam, runs: { any }, swarms: { any }, mcps: { any }, 
         if a.state == "working" or a.busy == true then runningCount += 1 end
     end
 
+    cam.pulsing = runningCount > 0
+
     addNode({
         id = "orch",
         kind = "orch",
@@ -382,7 +405,6 @@ function M.buildCanvas(cam: Cam, runs: { any }, swarms: { any }, mcps: { any }, 
         seed = 0.1,
         parent = nil,
         active = runningCount > 0,
-        dashed = false,
         vis = false, px = 0, py = 0, pz = 0, ps = 0,
     })
 
@@ -400,7 +422,6 @@ function M.buildCanvas(cam: Cam, runs: { any }, swarms: { any }, mcps: { any }, 
         seed = 0.35,
         parent = "orch",
         active = true,
-        dashed = false,
         vis = false, px = 0, py = 0, pz = 0, ps = 0,
     })
 
@@ -423,7 +444,6 @@ function M.buildCanvas(cam: Cam, runs: { any }, swarms: { any }, mcps: { any }, 
             seed = hash01("mcp:" .. tostring(m.id)),
             parent = "orch",
             active = online,
-            dashed = not online,
             vis = false, px = 0, py = 0, pz = 0, ps = 0,
         })
     end
@@ -436,10 +456,10 @@ function M.buildCanvas(cam: Cam, runs: { any }, swarms: { any }, mcps: { any }, 
         addNode({
             id = "swarm:" .. tostring(sw.id),
             kind = "swarm",
-            label = "Swarm " .. string.sub(tostring(sw.id), -4),
-            sub = tostring(sw.status or "done"),
+            label = ellip(inspector.swarmName(sw), 24),
+            sub = (inspector.statusWord(sw.status)),
             action = "",
-            tone = if live then "run" elseif sw.status == "error" then "err" else "accent",
+            tone = if live then "run" elseif sw.status == "error" then "err" elseif sw.status == "stopped" then "dim" else "accent",
             x = math.cos(ang) * R_SWARM,
             y = Y_SWARM + math.sin(cam.t * 1.4 + i) * 4,
             z = math.sin(ang) * R_SWARM,
@@ -447,7 +467,6 @@ function M.buildCanvas(cam: Cam, runs: { any }, swarms: { any }, mcps: { any }, 
             seed = hash01("sw:" .. tostring(sw.id)),
             parent = "orch",
             active = live,
-            dashed = false,
             vis = false, px = 0, py = 0, pz = 0, ps = 0,
         })
     end
@@ -465,11 +484,14 @@ function M.buildCanvas(cam: Cam, runs: { any }, swarms: { any }, mcps: { any }, 
                 elseif r.status == "error" or r.status == "denied" or r.status == "timeout" then "err"
                 elseif r.status == "stopped" then "dim"
                 else "ok"
+            local model = shortModel(r.model or r.provider or "")
+            local toReview = type(r.worktree) == "table" and r.worktree.canApply == true
+            local sub = if toReview then "Changes to review" elseif live or r.status == "ok" then model else (inspector.statusWord(r.status)) .. " · " .. model
             addNode({
                 id = "run:" .. tostring(r.id),
                 kind = "agent",
                 label = ellip(tostring(r.taskId or r.category or r.id), 20),
-                sub = ellip(shortModel(r.model or r.provider or ""), 22),
+                sub = ellip(sub, 26),
                 action = if live then ellip(tostring(r.currentAction or "working…"), 26) else "",
                 tone = t,
                 x = math.cos(ang) * rad,
@@ -479,7 +501,8 @@ function M.buildCanvas(cam: Cam, runs: { any }, swarms: { any }, mcps: { any }, 
                 seed = hash01("run:" .. tostring(r.id)),
                 parent = par,
                 active = live,
-                dashed = false,
+                isolated = type(r.worktree) == "table" and (r.worktree.state == "active" or toReview),
+                flat = r.status == "stopped",
                 vis = false, px = 0, py = 0, pz = 0, ps = 0,
             })
         end
@@ -502,7 +525,6 @@ function M.buildCanvas(cam: Cam, runs: { any }, swarms: { any }, mcps: { any }, 
                 seed = hash01("prov:" .. tostring(i)),
                 parent = "orch",
                 active = false,
-                dashed = true,
                 vis = false, px = 0, py = 0, pz = 0, ps = 0,
             })
         end
@@ -538,7 +560,6 @@ function M.buildCanvas(cam: Cam, runs: { any }, swarms: { any }, mcps: { any }, 
             seed = hash01("tern:" .. tostring(a.pane)),
             parent = "orch",
             active = working or waiting,
-            dashed = false,
             vis = false, px = 0, py = 0, pz = 0, ps = 0,
         })
     end
@@ -687,10 +708,8 @@ function M.buildCanvas(cam: Cam, runs: { any }, swarms: { any }, mcps: { any }, 
                 if n.active then
                     if n.kind == "vault" then
                         lr, lg, lb = 76, 166, 232
-                    elseif n.tone == "warn" then
-                        lr, lg, lb = 240, 178, 78
                     else
-                        lr, lg, lb = 62, 198, 138
+                        lr, lg, lb = toneRgb(n.tone)
                     end
                 elseif lineage then
                     lr, lg, lb = 76, 166, 232
@@ -706,7 +725,7 @@ function M.buildCanvas(cam: Cam, runs: { any }, swarms: { any }, mcps: { any }, 
                     table.insert(items, { "path", table.concat(segParts, ""), stroke = hexRgba(lr, lg, lb, ea), width = ew })
                 end
 
-                if n.active or lineage then
+                if cam.pulsing and (n.active or lineage) then
                     local speed = if n.kind == "vault" or n.kind == "mcp" then 0.22 else 0.34
                     local pktCount = if (n.kind == "agent" or n.kind == "tern_agent") and n.active then 3 else 2
                     for pi = 0, pktCount - 1 do
@@ -838,7 +857,11 @@ function M.buildCanvas(cam: Cam, runs: { any }, swarms: { any }, mcps: { any }, 
         else
             local standby = n.kind == "provider"
             local spin = cam.t * (if n.active then 1.05 else 0.32) + n.seed * 6
-            drawMesh(DIAMOND, n.x, n.y, n.z, sz, sz, sz, spin, 0.18, cr, cg, cb, (if standby then 0.08 else 0.20) * al, (if standby then 0.60 else 0.94) * al, 1.3)
+            if n.isolated then
+                drawMesh(CUBE, n.x, n.y, n.z, sz * 1.25, sz * 1.55, sz * 1.25, 0.6, 0.0, cr, cg, cb, 0.05 * al, 0.55 * al, 1)
+            end
+
+            drawMesh(DIAMOND, n.x, n.y, n.z, sz, if n.flat then sz * 0.4 else sz, sz, spin, 0.18, cr, cg, cb, (if standby then 0.08 else 0.20) * al, (if standby then 0.60 else 0.94) * al, 1.3)
             if n.active then
                 for _, rg in { { 1.0, 1.55, 1.55, 0 }, { -0.75, 1.88, -1.18, 2.1 } } do
                     local a0 = cam.t * rg[3] + rg[4]

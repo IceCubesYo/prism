@@ -1,0 +1,7 @@
+# seed: demo
+plugins run plugin.prism.open_over
+expect-node ".hub-nav-btn"
+click ".hub-nav-btn:nth-of-type(4)"
+expect-text "Consider swapping the two models of Coding"
+click ".row-note .btn:nth-of-type(2)"
+expect-no-text "Consider swapping"

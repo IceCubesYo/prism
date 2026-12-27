@@ -1,0 +1,18 @@
+# seed: demo
+# ui: host-probe
+plugins run plugin.prism.open
+expect-node ".probe.is-loaded"
+expect-text "visible=true"
+click ".do-watch"
+expect-text "shown=transcript"
+expect-text "prompt=false loading=nil failed=false"
+click ".do-mark"
+carly lua "local file = '{root}/home/.omp/agent/sessions/-work-demo/2026-01-05T10-00-00-000Z_0a1b2c3d-1111-7000-8000-000000000001/CheckoutBench.jsonl'\nlocal at = os.date('!%Y-%m-%dT%H:%M:%SZ')\nlocal line = tern.json.encode({ type = 'message', timestamp = at, message = { role = 'assistant', provider = 'mock', model = 'atlas-mini', stopReason = 'toolUse', content = { { type = 'text', text = 'Halfway there' } } } })\ntern.fs.write(file, tern.fs.read(file) .. line .. '\\n')"
+expect-text "last=Halfway there loadings=0"
+carly lua "local file = '{root}/home/.omp/agent/sessions/-work-demo/2026-01-05T10-00-00-000Z_0a1b2c3d-1111-7000-8000-000000000001/CheckoutBench.jsonl'\nlocal at = os.date('!%Y-%m-%dT%H:%M:%SZ')\nlocal line = tern.json.encode({ type = 'message', timestamp = at, message = { role = 'assistant', provider = 'mock', model = 'atlas-mini', stopReason = 'stop', content = { { type = 'text', text = 'The tax lookup is slowest' } } } })\ntern.fs.write(file, tern.fs.read(file) .. line .. '\\n')"
+expect-text "last=The tax lookup is slowest loadings=0"
+click ".do-unwatch"
+expect-text "shown=nil last=The tax lookup is slowest"
+carly lua "local file = '{root}/home/.omp/agent/sessions/-work-demo/2026-01-05T10-00-00-000Z_0a1b2c3d-1111-7000-8000-000000000001/CheckoutBench.jsonl'\nlocal at = os.date('!%Y-%m-%dT%H:%M:%SZ')\nlocal line = tern.json.encode({ type = 'message', timestamp = at, message = { role = 'assistant', provider = 'mock', model = 'atlas-mini', stopReason = 'stop', content = { { type = 'text', text = 'Written after nobody watched' } } } })\ntern.fs.write(file, tern.fs.read(file) .. line .. '\\n')"
+pause 5000
+expect-text "shown=nil last=The tax lookup is slowest"

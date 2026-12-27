@@ -1,0 +1,45 @@
+# seed: demo
+plugins run plugin.prism.open_over
+expect-node ".hub-nav-cnt"
+click ".hub-nav-btn:nth-of-type(7)"
+expect-text "Coding style"
+click ".hub-top-acts .btn-primary"
+expect-node ".note-ed-ta"
+click ".note-ed-ta"
+type "# First rule"
+wait 300
+click ".vault-doc-head .btn-primary"
+expect-node ".vault-doc-body"
+expect-no-text "Not saved yet"
+expect-no-text "Saving"
+expect-node ".note-list-item:nth-of-type(3).is-active"
+expect-text "First rule"
+shot first
+click ".hub-top-acts .btn-primary"
+expect-node ".note-ed-ta"
+expect-node ".vault-doc-head .btn-primary.is-disabled"
+click ".note-ed-ta"
+type "# Second rule"
+wait 300
+click ".vault-doc-head .btn-primary"
+expect-node ".note-list-item:nth-of-type(4).is-active"
+expect-node ".vault-doc-body"
+expect-text "Second rule"
+click ".vault-doc-head .btn:nth-of-type(1)"
+click ".note-ed-ta"
+type " changed"
+wait 300
+click ".vault-doc-head .btn-primary"
+click ".note-list-item:nth-of-type(1) .note-pick-btn"
+expect-node ".vault-doc-body"
+click ".vault-doc-head .btn:nth-of-type(1)"
+click ".note-ed-ta"
+type " Also this."
+wait 300
+click ".vault-doc-head .btn-primary"
+expect-node ".vault-doc-body"
+expect-text "Also this."
+expect-no-text "Unsaved changes"
+click ".note-list-item:nth-of-type(4) .note-pick-btn"
+expect-text "Second rule changed"
+shot second

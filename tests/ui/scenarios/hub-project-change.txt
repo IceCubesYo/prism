@@ -1,0 +1,30 @@
+# seed: demo
+carly lua "local other = '{root}/work/other'\ntern.fs.mkdir(other .. '/.git')\ntern.fs.mkdir('{root}/state/vaults/other/02-Notes')\ntern.fs.write('{root}/state/vaults/other/02-Notes/pricing-rules.md', '# Other prices\\n\\nThe other shop has its own rules.\\n')\nlocal run = tern.json.decode(tern.fs.read('{root}/state/runs/run-seed-ok.json'))\nrun.id = 'run-other'\nrun.project = 'other'\nrun.taskId = 'other-task'\nrun.cwd = other\ntern.fs.write('{root}/state/runs/run-other.json', tern.json.encode(run))"
+plugins run plugin.prism.vault
+expect-node ".vault-item"
+click ".vault-item[title='02-Notes/pricing-rules.md']"
+expect-text "Prices are stored in cents"
+click ".vault-list-top .input"
+type "slowest step"
+key Enter
+expect-text "The tax lookup is the slowest step"
+carly lua "for _, pane in cx.session:panes() do if pane.kind == 'terminal' then cx:run(pane.pane, 'cd {root}/work/other\\r') end end"
+pause 1500
+wait 500
+expect-text "Other prices"
+pause 2000
+expect-no-text "Opening the document"
+expect-no-text "Searching"
+expect-no-text "Prices are stored in cents"
+shot vault
+plugins run plugin.prism.swarm
+expect-text "other-task"
+click ".run-tabs button:nth-child(2)"
+pause 1500
+carly lua "for _, pane in cx.session:panes() do if pane.kind == 'terminal' then cx:run(pane.pane, 'cd {root}/work/demo\\r') end end"
+pause 1500
+wait 500
+expect-text "Benchmark checkout and report the slowest step"
+pause 1500
+expect-no-text "Loading"
+shot transcript

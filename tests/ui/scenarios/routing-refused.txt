@@ -1,0 +1,41 @@
+# seed: demo
+# refuse: ai_hub_upsert_category The settings file is locked.
+# refuse: ai_hub_upsert_note The notes are locked.
+# refuse: ai_hub_export_config The export is locked.
+plugins run plugin.prism.open_over
+expect-node ".hub-nav-cnt"
+click ".hub-nav-btn:nth-of-type(3)"
+expect-node ".tbl-row.g-providers"
+click ".hub-nav-btn:nth-of-type(4)"
+wait 300
+click ".g-routes-full:nth-of-type(7) .btn"
+expect-node ".modal-foot .btn-primary:not(.is-disabled)"
+click ".modal-body .textarea"
+type "Typed before the failure"
+wait 300
+click ".modal-foot .btn-primary"
+expect-node ".foot-error .notice.is-bad"
+expect-node ".modal-foot .btn-primary:not(.is-disabled)"
+wait 300
+shot route
+click ".modal-foot .btn:nth-of-type(1)"
+wait 500
+click ".hub-nav-btn:nth-of-type(7)"
+wait 300
+click ".hub-top-acts .btn-primary"
+expect-node ".note-ed-ta"
+click ".note-ed-ta"
+type "# Keep this text"
+wait 300
+click ".vault-doc-head .btn-primary"
+expect-text "The notes are locked. Your text is still here."
+expect-text "Not saved yet"
+expect-node ".vault-doc-head .btn-primary:not(.is-disabled)"
+shot note
+click ".hub-nav-btn:nth-of-type(10)"
+wait 300
+click ".kv-row:nth-of-type(2) .btn"
+expect-node ".modal-body .blank-title"
+expect-node ".modal-foot .btn-primary.is-disabled"
+wait 300
+shot export

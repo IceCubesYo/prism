@@ -7,12 +7,16 @@ local curModel: any = {}
 local function render(ui: PaneUI)
     local m = curModel or {}
     local projName = tostring(m.projectName or "Active project")
-    local activeRuns = tonumber(m.activeRuns) or 0
-    local totalRuns = tonumber(m.totalRuns) or 0
-    local noteCount = tonumber(m.noteCount) or 0
-    local routesCount = tonumber(m.routesCount) or 0
-    local mcpsCount = tonumber(m.mcpsCount) or 0
-    local notesCount = tonumber(m.notesCount) or 0
+    local engine = if type(m.engine) == "table" then m.engine else {}
+    local isReady = engine.state == "ready"
+    local activeRuns = if isReady then tonumber(m.activeRuns) or 0 else 0
+    local countClass = if isReady then "sb-dim" else "sb-dim is-stale"
+
+    local function count(value: any, suffix: string?): string
+        local number = tonumber(value)
+        return if number then tostring(number) .. (suffix or "") else ""
+    end
+
     local recentNotes = if type(m.recentNotes) == "table" then m.recentNotes else {}
     local ternAgents = if type(m.ternAgents) == "table" then m.ternAgents else {}
 
@@ -65,7 +69,7 @@ local function render(ui: PaneUI)
             },
         }, {
             h("span", "sb-nl-" .. id, { text = label }),
-            h("span", "sb-nc-" .. id, { class = if live then "sb-live" else "sb-dim", text = countText }),
+            h("span", "sb-nc-" .. id, { class = if live then "sb-live" else countClass, text = countText }),
         })
     end
 
@@ -90,8 +94,8 @@ local function render(ui: PaneUI)
             h("span", "sb-sp-l", { text = "THIS PROJECT" }),
             h("span", "sb-sp-v", { class = "sb-sec-val", text = projName }),
         }),
-        navRow("swarm", "Swarm & Agents", if activeRuns > 0 then (tostring(activeRuns) .. " live") else tostring(totalRuns), activeRuns > 0),
-        navRow("vault", "Vault", tostring(noteCount) .. " docs", false),
+        navRow("swarm", "Swarm & Agents", if activeRuns > 0 then tostring(activeRuns) .. " live" else count(m.totalRuns), activeRuns > 0),
+        navRow("vault", "Vault", count(m.noteCount, if m.noteCount == 1 then " doc" else " docs"), false),
 
         h("div", "sb-quick", { class = "sb-quick" }, {
             h("button", "sb-run-btn", {
@@ -115,6 +119,22 @@ local function render(ui: PaneUI)
         }),
     }
 
+    if engine.state == "failed" then
+        local reason = tostring(engine.error or "The Prism engine stopped")
+        table.insert(children, 2, h("div", "sb-engine", { class = "sb-engine", attrs = { title = reason .. ". " .. tostring(engine.hint or ""), role = "status" } }, {
+            h("span", "sb-engine-t", { class = "sb-engine-text", text = reason }),
+            h("button", "sb-engine-b", {
+                class = "sb-btn",
+                text = "Try again",
+                on = {
+                    click = function(u)
+                        u.send("engine_retry", "click", "")
+                    end,
+                },
+            }),
+        }))
+    end
+
     if #agentNodes > 0 then
         table.insert(children, h("div", "sb-sec-live", { class = "sb-sec" }, { h("span", "sb-sl-l", { text = "TERN AGENTS" }) }))
         table.insert(children, h("div", "sb-ag-list", { class = "sb-list" }, agentNodes))
@@ -129,12 +149,11 @@ local function render(ui: PaneUI)
         h("span", "sb-sg-l", { text = "GLOBAL" }),
         h("span", "sb-sg-v", { class = "sb-sec-val", text = "All projects" }),
     }))
-    local provCnt = if m.readyProvidersCount ~= nil then tonumber(m.readyProvidersCount) or 0 else #(m.enabledProviders or {})
-    table.insert(children, navRow("providers", "Providers (OMP)", tostring(provCnt), false))
-    table.insert(children, navRow("routing", "Routing", tostring(routesCount), false))
+    table.insert(children, navRow("providers", "Providers (OMP)", count(m.readyProvidersCount), false))
+    table.insert(children, navRow("routing", "Routing", count(m.routesCount), false))
     table.insert(children, navRow("disassembler", "Disassembler", "", false))
-    table.insert(children, navRow("mcps", "MCPs", tostring(mcpsCount), false))
-    table.insert(children, navRow("notes", "Notes", tostring(notesCount), false))
+    table.insert(children, navRow("mcps", "MCPs", count(m.mcpsCount), false))
+    table.insert(children, navRow("notes", "Notes", count(m.notesCount), false))
     table.insert(children, navRow("usage", "Usage", "", false))
     table.insert(children, navRow("settings", "Keybinds & Settings", "", false))
 

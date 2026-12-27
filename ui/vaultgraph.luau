@@ -101,6 +101,9 @@ export type GraphState = {
     dragGrabOX: number,
     dragGrabOY: number,
     labelDeg: number,
+    flow: number,
+    resting: boolean,
+    moving: boolean,
 }
 
 function M.newState(): GraphState
@@ -144,6 +147,9 @@ function M.newState(): GraphState
         dragGrabOX = 0,
         dragGrabOY = 0,
         labelDeg = 2,
+        flow = 1,
+        resting = false,
+        moving = true,
     }
 end
 
@@ -154,10 +160,6 @@ end
 local function hexRgba(r: number, g: number, b: number, a: number): string
     local ai = math.clamp(math.floor(a * 255 + 0.5), 0, 255)
     return string.format("#%02x%02x%02x%02x", math.clamp(math.floor(r), 0, 255), math.clamp(math.floor(g), 0, 255), math.clamp(math.floor(b), 0, 255), ai)
-end
-
-local function fmt(n: number): string
-    return string.format("%.1f", n)
 end
 
 local function springOut(t: number): number
@@ -573,7 +575,7 @@ function M.sync(gs: GraphState, rawGraph: any)
     table.sort(degs)
     gs.labelDeg = math.max(2, degs[math.max(1, math.floor(#degs * 0.8))] or 2)
 
-    local iters = if #nodes > 80 then 55 else 105
+    local iters = math.clamp(360000 // math.max(1, #nodes * #nodes), 12, 105)
     for i = 1, iters do
         tickPhysics(gs, math.max(0.035, 1 - i / iters), 0.62, 1, 28)
     end
@@ -595,15 +597,26 @@ function M.step(gs: GraphState, dt: number, searchQuery: string)
         return 1 - math.exp(-rate * dt)
     end
 
+    local decay = if gs.dragging and gs.dragNode > 0 then 0.988 else 0.974
+    local floor = if gs.resting then 0 else FLOOR_ALPHA
+    gs.alpha = floor + (math.max(gs.alpha, floor) - floor) * math.pow(decay, s)
     if gs.alpha > FLOOR_ALPHA + 0.004 or #gs.nodes <= 200 then
         tickPhysics(gs, gs.alpha, 0.87, s, 16)
     end
 
-    local decay = if gs.dragging and gs.dragNode > 0 then 0.988 else 0.974
-    gs.alpha = FLOOR_ALPHA + (gs.alpha - FLOOR_ALPHA) * math.pow(decay, s)
+    local change = 0
+    local function ease(value: number, target: number, rate: number): number
+        local gap = target - value
+        if math.abs(gap) < 0.004 then
+            return target
+        end
 
-    local mixTgt = if gs.drift then 1 else 0
-    gs.driftMix += (mixTgt - gs.driftMix) * kf(3.0)
+        change = math.max(change, math.abs(gap))
+        return value + gap * rate
+    end
+
+    gs.driftMix = ease(gs.driftMix, if gs.drift and not gs.resting then 1 else 0, kf(3.0))
+    gs.flow = ease(gs.flow, if gs.resting then 0 else 1, kf(3.0))
 
     local hov = if gs.hoverIdx >= 1 and gs.hoverIdx <= #gs.nodes then gs.hoverIdx else 0
     local dragN = if gs.dragging and gs.dragNode >= 1 and gs.dragNode <= #gs.nodes then gs.dragNode else 0
@@ -636,11 +649,12 @@ function M.step(gs: GraphState, dt: number, searchQuery: string)
         n.ef = clamp01((gs.t - n.enterAt) / 0.42)
         n.es = if n.ef >= 1 then 1 else springOut(n.ef)
         local hs = if i == dragN then 1.38 elseif i == hov then 1.32 elseif i == sel then 1.18 else 1.0
-        n.hoverScale += (hs - n.hoverScale) * kh
+        n.hoverScale = ease(n.hoverScale, hs, kh)
         local dtgt = if hl then (if hl[i] then 1 else 0.2) elseif qset then (if qset[i] then 1 else 0.2) else 1
-        n.dimAlpha += (dtgt - n.dimAlpha) * kd
-        n.labelAlpha += (n.lwant - n.labelAlpha) * kl
-        n.dm += ((if n.fixed then 0 else 1) - n.dm) * km
+        n.dimAlpha = ease(n.dimAlpha, dtgt, kd)
+        n.labelAlpha = ease(n.labelAlpha, n.lwant, kl)
+        n.dm = ease(n.dm, if n.fixed then 0 else 1, km)
+        change = math.max(change, 1 - n.ef, math.abs(n.vx), math.abs(n.vy))
         local amp = n.amp * n.dm * gs.driftMix
         n.dx = amp * math.sin(n.fqX * gs.t + n.phX)
         n.dy = amp * math.sin(n.fqY * gs.t + n.phY)
@@ -652,7 +666,8 @@ function M.step(gs: GraphState, dt: number, searchQuery: string)
         local tgt = if a == dragN or b == dragN or a == hov or b == hov then 1.0
             elseif a == sel or b == sel or a == openIdx or b == openIdx then 0.78
             else 0
-        gs.ea[ei] = (gs.ea[ei] or 0) + (tgt - (gs.ea[ei] or 0)) * ke
+        gs.ea[ei] = ease(gs.ea[ei], tgt, ke)
+        change = math.max(change, gs.ea[ei] * gs.flow)
     end
 
     local keepAmb: { { e: number, t0: number, dur: number } } = {}
@@ -663,16 +678,18 @@ function M.step(gs: GraphState, dt: number, searchQuery: string)
     end
 
     gs.amb = keepAmb
-    if gs.driftMix > 0.35 and #gs.edges > 0 and gs.t >= gs.nextAmb and #gs.amb < 5 then
+    if not gs.resting and gs.driftMix > 0.35 and #gs.edges > 0 and gs.t >= gs.nextAmb and #gs.amb < 5 then
         local idx = (math.floor(gs.t * 173 + #gs.amb * 7) % #gs.edges) + 1
         table.insert(gs.amb, { e = idx, t0 = gs.t, dur = 1.9 + ((idx % 5) * 0.26) })
         gs.nextAmb = gs.t + 0.42 + ((idx % 4) * 0.18)
     end
 
     local kc = 1 - math.pow(1 - 0.18, s)
-    gs.viewX += (gs.targetX - gs.viewX) * kc
-    gs.viewY += (gs.targetY - gs.viewY) * kc
-    gs.viewK += (gs.targetK - gs.viewK) * kc
+    gs.viewX = ease(gs.viewX, gs.targetX, kc)
+    gs.viewY = ease(gs.viewY, gs.targetY, kc)
+    gs.viewK = ease(gs.viewK, gs.targetK, kc)
+    local pulsing = sel > 0 and gs.flow > 0
+    gs.moving = gs.dragging or pulsing or gs.driftMix > 0 or #gs.amb > 0 or change > 0.02
 end
 
 function M.buildCanvas(gs: GraphState, searchQuery: string): { { any } }
@@ -741,8 +758,8 @@ function M.buildCanvas(gs: GraphState, searchQuery: string): { { any } }
         local fade = math.min(A.ef, B.ef)
         if fade > 0.02 then
             local ea = gs.ea[ei] or 0
-            local op = (0.30 + 0.48 * ea) * math.min(A.dimAlpha, B.dimAlpha) * fade
-            local col = if ea > 0.25 then hexRgba(176, 186, 206, op) else hexRgba(118, 126, 144, op)
+            local isFaint = math.min(A.dimAlpha, B.dimAlpha) * fade < 0.6
+            local col = if isFaint then "--l2" elseif ea > 0.25 then "--t3" else "--l4"
             local lw = 1.15 + 0.65 * ea
             addSegment(A.sx, A.sy, B.sx, B.sy, lw, col)
         end
@@ -754,7 +771,6 @@ function M.buildCanvas(gs: GraphState, searchQuery: string): { { any } }
         local d = math.sqrt(dx * dx + dy * dy)
         if d < 14 then return end
         local ux, uy = dx / d, dy / d
-        local px, py = x1 + dx * u, y1 + dy * u
         local tailStart = math.max(0, d * u - len * 2.2)
         local coreStart = math.max(0, d * u - len)
         local headEnd = math.min(d, d * u + len * 0.75)
@@ -780,7 +796,7 @@ function M.buildCanvas(gs: GraphState, searchQuery: string): { { any } }
 
     for ei, e in gs.edges do
         local ea = gs.ea[ei] or 0
-        if ea > 0.04 then
+        if ea * gs.flow > 0.04 then
             local A, B = nodes[e[1]], nodes[e[2]]
             local fade = math.min(A.ef, B.ef)
             if fade > 0.02 then
@@ -788,7 +804,7 @@ function M.buildCanvas(gs: GraphState, searchQuery: string): { { any } }
                 local cnt = if dist > 165 then 2 else 1
                 for k = 0, cnt - 1 do
                     local u = (gs.t * 0.50 + ei * 0.37 + k * 0.5) % 1
-                    local op = 0.96 * ea * fade * math.sqrt(math.max(0, math.sin(math.pi * u)))
+                    local op = 0.96 * ea * gs.flow * fade * math.sqrt(math.max(0, math.sin(math.pi * u)))
                     addComet(A.sx, A.sy, B.sx, B.sy, u, 245, 184, 72, op, 9.0, 2.3)
                 end
             end
@@ -801,7 +817,7 @@ function M.buildCanvas(gs: GraphState, searchQuery: string): { { any } }
             local A, B = nodes[e[1]], nodes[e[2]]
             local u = clamp01((gs.t - pl.t0) / pl.dur)
             local op = 0.78 * math.sin(math.pi * u) * math.min(A.ef, B.ef) * math.min(A.dimAlpha, B.dimAlpha)
-            addComet(A.sx, A.sy, B.sx, B.sy, u, 214, 224, 246, op, 7.5, 1.9)
+            addComet(A.sx, A.sy, B.sx, B.sy, u, 140, 156, 190, op, 7.5, 1.9)
         end
     end
 
@@ -849,7 +865,7 @@ function M.buildCanvas(gs: GraphState, searchQuery: string): { { any } }
                     radius = sr,
                     fill = "--bg-1",
                 })
-                local dashCol = hexRgba(150, 158, 174, al * 0.9)
+                local dashCol = if al > 0.6 then "--t3" else "--l3"
                 for k = 0, 7 do
                     local a0 = (k * TAU) / 8
                     local a1 = a0 + (TAU / 16)
@@ -870,7 +886,7 @@ function M.buildCanvas(gs: GraphState, searchQuery: string): { { any } }
                     width = 1.8,
                 })
             elseif i == sel then
-                local pulse = math.sin(gs.t * 2.8) * 1.4
+                local pulse = math.sin(gs.t * 2.8) * 1.4 * gs.flow
                 local r1 = sr + 4.0 + pulse
                 local r2 = sr + 8.8 - pulse
                 table.insert(items, {
@@ -894,7 +910,6 @@ function M.buildCanvas(gs: GraphState, searchQuery: string): { { any } }
                     width = 1.1,
                 })
             elseif n.hoverScale > 1.03 then
-                local ha = al * clamp01((n.hoverScale - 1) / 0.30)
                 local r1 = sr + 4.0
                 table.insert(items, {
                     "rect",
@@ -903,7 +918,7 @@ function M.buildCanvas(gs: GraphState, searchQuery: string): { { any } }
                     r1 * 2,
                     r1 * 2,
                     radius = r1,
-                    stroke = hexRgba(240, 244, 252, ha * 0.85),
+                    stroke = "--t2",
                     width = 1.3,
                 })
             end
@@ -963,26 +978,14 @@ function M.buildCanvas(gs: GraphState, searchQuery: string): { { any } }
 
         n.lwant = if want then 1 else 0
         if n.labelAlpha > 0.03 then
-            local la = n.labelAlpha * (0.45 + 0.55 * n.dimAlpha)
-            local isHi = i == dragN or i == hov or i == sel
-
-            table.insert(items, {
-                "text",
-                bx + 0.8,
-                by + 0.8,
-                lbl,
-                size = 11,
-                weight = if isHi then 600 else 500,
-                ink = hexRgba(10, 11, 15, la * 0.92),
-            })
             table.insert(items, {
                 "text",
                 bx,
                 by,
                 lbl,
                 size = 11,
-                weight = if isHi then 600 else 500,
-                ink = if isHi then hexRgba(242, 245, 250, la) else hexRgba(174, 180, 192, la),
+                weight = if pri then 600 else 500,
+                ink = if n.labelAlpha < 0.5 or n.dimAlpha < 0.6 then "--t4" elseif pri then "--t1" else "--t2",
             })
         end
     end

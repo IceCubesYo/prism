@@ -1,0 +1,25 @@
+# seed: fresh
+plugins run plugin.prism.open_over
+expect-node ".setup-step.is-done:nth-of-type(1)"
+click ".hub-nav-btn:nth-of-type(10)"
+expect-text "You see what would change before anything is imported"
+click ".kv-row:nth-of-type(3) .btn"
+click ".modal-body .textarea"
+type "{\"format\":\"ai-orchestrator-routing-v3\",\"settings\":{\"defaultConcurrency\":8},\"categories\":{\"coding\":{\"label\":\"Coding\",\"primary\":{\"provider\":\"mock\",\"model\":\"atlas-mini\"},\"systemHint\":\"Follow the foreign rule.\"}},\"mcps\":{\"shared\":{\"id\":\"shared\",\"name\":\"Shared tools\",\"transport\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"shared-tools\"]}}}"
+wait 300
+expect-node ".modal-foot .btn-primary:not(.is-disabled)"
+click ".modal-foot .btn-primary"
+expect-node ".modal-body .sync-item"
+wait 300
+shot review
+click ".modal-body .link-btn"
+expect-node ".modal-body .pre-box"
+wait 200
+shot instructions
+click ".modal-foot .btn-primary"
+pause 4000
+wait 500
+shot imported
+click ".hub-nav-btn:nth-of-type(6)"
+expect-text "Shared tools"
+expect-node ".g-mcps .sw:not(.is-on)"

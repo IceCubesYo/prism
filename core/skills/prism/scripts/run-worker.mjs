@@ -3,13 +3,15 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
+import { THINK_MAP, HEARTBEAT_MS, activeLimits, clearLimited, createWorktree, findProgram, finishWorktree, indexSessions, isLimitError, killTree, markLimited, notesForRoute, ompAgentDir, ompServerName, orderCandidates, parseLimitReset, patchFile, plainError, programCommand, projectVaultDir, promptFile, pruneRuns, readJson, readJsonState, readOmpServerNames, recordFile, renderNotes, resolveProject, savePrompt, sessionsDir, shortError, slugifyProject, stateDir, STORED_PROMPT_CHARS, systemPromptFile, withLock, writeFileAtomic, writeJsonAtomic } from "../../../mcp-app/dist/shared.mjs";
 
 export const VERSION = "0.2.1";
 
 const OMP_PROVIDER_RE = /^[a-z0-9][a-z0-9_.:-]{0,63}$/i;
+const MODEL_RE = /^[a-z0-9][\w .:/@+~,()[\]-]{0,199}$/i;
+const DEFAULT_MODEL_LABEL = "OMP's default";
 const PERMISSION_MODES = ["bypassPermissions", "acceptEdits", "default"];
-const THINK_MAP = { fast: "low", balanced: "medium", deep: "high", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max", off: "off", minimal: "minimal" };
 const APPROVAL_MAP = { bypassPermissions: "yolo", acceptEdits: "write", default: "always-ask" };
 
 const category = (label, group, description, primary, fallback, effort, systemHint = "") => ({
@@ -66,62 +68,24 @@ export const DEFAULT_CONFIG = {
     },
 };
 
-export function stateDir() {
-    return process.env.AI_ORCHESTRATOR_HOME || path.join(os.homedir(), ".ai-orchestrator");
-}
+const configPath = () => path.join(stateDir(), "config.json");
+const usagePath = () => path.join(stateDir(), "usage.jsonl");
+const NOTE_BUDGET = { total: 24000, each: 8000 };
 
-export function runsDir() {
-    return path.join(stateDir(), "runs");
-}
+function readConfigFile() {
+    const current = readJsonState(configPath());
+    if (current.state !== "unreadable")
+        return current.value;
 
-export function configPath() {
-    return path.join(stateDir(), "config.json");
-}
-
-export function usagePath() {
-    return path.join(stateDir(), "usage.jsonl");
-}
-
-export function expandHome(p) {
-    if (typeof p !== "string")
-        return p;
-
-    if (p === "~")
-        return os.homedir();
-
-    if (p.startsWith("~/") || p.startsWith("~\\"))
-        return path.join(os.homedir(), p.slice(2));
-
-    return p;
-}
-
-export function readJson(file, fallback = null) {
-    try {
-        return JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
-    } catch {
-        return fallback;
-    }
-}
-
-export function writeJsonAtomic(file, obj, mode) {
-    const dir = path.dirname(file);
-    fs.mkdirSync(dir, { recursive: true });
-    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + "\n", mode ? { encoding: "utf8", mode } : "utf8");
-    try {
-        fs.renameSync(tmp, file);
-    } catch {
-        fs.writeFileSync(file, JSON.stringify(obj, null, 2) + "\n", mode ? { encoding: "utf8", mode } : "utf8");
-        try {
-            fs.unlinkSync(tmp);
-        } catch {}
-    }
+    const backup = readJson(`${configPath()}.bak`);
+    process.stderr.write(`[warn] config.json is unreadable (${current.error}); ${backup ? "using the last good copy" : "there is no good copy, so no routes are available"}.\n`);
+    return backup;
 }
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
 export function loadConfig() {
-    const cfg = readJson(configPath(), null);
+    const cfg = readConfigFile();
     const base = clone(DEFAULT_CONFIG);
     if (!cfg || typeof cfg !== "object")
         return base;
@@ -148,173 +112,53 @@ export function loadConfig() {
     return out;
 }
 
-export function slugifyProject(name) {
-    return (
-        String(name || "general")
-            .trim()
-            .toLowerCase()
-            .replace(/[^a-z0-9._-]+/g, "-")
-            .replace(/^-+|-+$/g, "") || "general"
-    );
-}
-
-function normPath(p) {
-    let s = String(p || "").replace(/\\/g, "/").replace(/\/+$/, "");
-    if (process.platform === "win32" || process.platform === "darwin")
-        s = s.toLowerCase();
-
-    return s;
-}
-
-export function resolveProjectVaultForCwd(cfg, cwdPath, explicitProject) {
-    if (process.env.AI_ORCHESTRATOR_VAULT && !explicitProject) {
-        return {
-            id: process.env.AI_ORCHESTRATOR_PROJECT || path.basename(process.env.AI_ORCHESTRATOR_VAULT),
-            path: path.resolve(process.env.AI_ORCHESTRATOR_VAULT),
-        };
+export function resolveWorkerProject(cfg, cwd, wanted) {
+    if (wanted) {
+        const key = String(wanted).trim().toLowerCase();
+        const projects = Object.entries(cfg.vault.projects || {});
+        const id = projects.find(([projectId, project]) => projectId.toLowerCase() === key || String(project?.name || "").toLowerCase() === key)?.[0] || slugifyProject(wanted);
+        return { id, path: projectVaultDir(cfg, id) };
     }
 
-    const vaultsRoot = expandHome(cfg?.vault?.rootPath || "") || process.env.AI_ORCHESTRATOR_VAULTS_ROOT || path.join(stateDir(), "vaults");
-    const projects = cfg?.vault?.projects && typeof cfg.vault.projects === "object" ? cfg.vault.projects : {};
-    const entry = (key, p) => {
-        const id = p?.id || key;
-        return { id, path: p?.path ? path.resolve(expandHome(p.path)) : path.join(vaultsRoot, id) };
-    };
-    if (explicitProject) {
-        const want = String(explicitProject).trim().toLowerCase();
-        for (const [key, p] of Object.entries(projects)) {
-            if (key.toLowerCase() === want || String(p?.id || "").toLowerCase() === want || String(p?.name || "").toLowerCase() === want)
-                return entry(key, p);
-        }
-
-        const id = slugifyProject(explicitProject);
-        return { id, path: path.join(vaultsRoot, id) };
+    if (process.env.AI_ORCHESTRATOR_VAULT) {
+        const vault = path.resolve(process.env.AI_ORCHESTRATOR_VAULT);
+        return { id: process.env.AI_ORCHESTRATOR_PROJECT || path.basename(vault), path: vault };
     }
 
-    if (cwdPath) {
-        const cwdN = normPath(path.resolve(cwdPath));
-        let best = null;
-        for (const [key, p] of Object.entries(projects)) {
-            if (!p?.workspacePath)
-                continue;
-
-            const ws = normPath(p.workspacePath);
-            if (ws && (cwdN === ws || cwdN.startsWith(ws + "/")) && (!best || ws.length > best.len))
-                best = { len: ws.length, key, p };
-        }
-
-        if (best)
-            return entry(best.key, best.p);
-
-        const slug = slugifyProject(path.basename(path.resolve(cwdPath)));
-        if (fs.existsSync(path.join(vaultsRoot, slug)))
-            return { id: slug, path: path.join(vaultsRoot, slug) };
-    }
-
-    const activeId = cfg?.vault?.activeProject || "general";
-    const ap = projects[activeId];
-    return ap ? entry(activeId, ap) : { id: activeId, path: path.join(vaultsRoot, activeId) };
+    return resolveProject(cfg, cwd);
 }
 
-const exeCache = new Map();
-
-export function findExe(name) {
-    if (exeCache.has(name))
-        return exeCache.get(name);
-
-    const win = process.platform === "win32";
+function userProgramDirs() {
     const home = os.homedir();
-    const dirs = (process.env.PATH || process.env.Path || "").split(path.delimiter).filter(Boolean);
-    const extra = [
-        path.join(home, ".local", "bin"),
-        path.join(home, ".npm-global", "bin"),
-        path.join(home, ".bun", "bin"),
-        "/usr/local/bin",
-        "/opt/homebrew/bin",
-    ];
-    if (win)
-        extra.push(path.join(process.env.APPDATA || path.join(home, "AppData", "Roaming"), "npm"));
+    const dirs = [path.join(home, ".local", "bin"), path.join(home, ".npm-global", "bin"), path.join(home, ".bun", "bin")];
+    if (process.platform === "win32")
+        return [...dirs, path.join(process.env.APPDATA || path.join(home, "AppData", "Roaming"), "npm")];
 
-    const exts = win ? [".exe", ".cmd", ".bat", ".com"] : [""];
-    let found = null;
-    outer: for (const d of [...dirs, ...extra]) {
-        for (const e of exts) {
-            const p = path.join(d.replace(/^"|"$/g, ""), name + e);
-            try {
-                if (fs.statSync(p).isFile()) {
-                    found = p;
-                    break outer;
-                }
-            } catch {}
-        }
-    }
+    return [...dirs, "/usr/local/bin", "/opt/homebrew/bin"];
+}
 
-    exeCache.set(name, found);
-    return found;
+function bundledOmpPaths() {
+    const home = os.homedir();
+    if (process.platform === "win32")
+        return [path.join(process.env.LOCALAPPDATA || path.join(home, "AppData", "Local"), "Tern", "omp", "bin", "omp.exe"), path.join(home, ".omp", "bin", "omp.exe")];
+
+    if (process.platform === "darwin")
+        return [path.join(home, "Library", "Application Support", "Tern", "omp", "bin", "omp"), path.join(home, ".local", "bin", "omp")];
+
+    return [path.join(home, ".local", "share", "tern", "omp", "bin", "omp"), path.join(home, ".local", "bin", "omp")];
 }
 
 export function findOmpExe() {
-    const candidates = [];
-    if (process.env.OMP_BIN)
-        candidates.push(process.env.OMP_BIN);
-
-    if (process.platform === "win32") {
-        const la = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
-        candidates.push(path.join(la, "Tern", "omp", "bin", "omp.exe"));
-        candidates.push(path.join(os.homedir(), ".omp", "bin", "omp.exe"));
-    } else if (process.platform === "darwin") {
-        candidates.push(path.join(os.homedir(), "Library", "Application Support", "Tern", "omp", "bin", "omp"));
-        candidates.push(path.join(os.homedir(), ".local", "bin", "omp"));
-    } else {
-        candidates.push(path.join(os.homedir(), ".local", "share", "tern", "omp", "bin", "omp"));
-        candidates.push(path.join(os.homedir(), ".local", "bin", "omp"));
-    }
-
-    for (const c of candidates) {
-        try {
-            if (c && fs.statSync(c).isFile())
-                return c;
-        } catch {}
-    }
-
-    return findExe("omp");
-}
-
-function winQuote(arg) {
-    const s = String(arg);
-    if (s !== "" && !/[\s"&|<>^()%!]/.test(s))
-        return s;
-
-    return '"' + s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1") + '"';
-}
-
-export function buildSpawn(exe, args, opts = {}) {
-    if (process.platform === "win32" && /\.(cmd|bat)$/i.test(exe)) {
-        return {
-            file: process.env.ComSpec || "cmd.exe",
-            argv: ["/d", "/s", "/c", '"' + [exe, ...args].map(winQuote).join(" ") + '"'],
-            opts: { ...opts, windowsVerbatimArguments: true },
-        };
-    }
-
-    return { file: exe, argv: args, opts };
-}
-
-function killTree(child) {
-    try {
-        if (process.platform === "win32")
-            spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-        else
-            child.kill("SIGKILL");
-    } catch {}
+    const chosen = process.env.OMP_BIN ? [process.env.OMP_BIN] : [];
+    return [...chosen, ...bundledOmpPaths()].map((file) => findProgram(file)).find(Boolean) || findProgram("omp", userProgramDirs());
 }
 
 export function spawnCapture(exe, args, { cwd, env, input, timeoutMs = 600000, onSpawn, onLine } = {}) {
     return new Promise((resolve) => {
-        const sp = buildSpawn(exe, args, { cwd, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+        const options = { cwd, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] };
         let child;
         try {
-            child = spawn(sp.file, sp.argv, sp.opts);
+            child = spawn(exe, args, options);
         } catch (e) {
             return resolve({ code: null, stdout: "", stderr: String(e?.message || e), timedOut: false, spawnError: e });
         }
@@ -371,6 +215,9 @@ export function spawnCapture(exe, args, { cwd, env, input, timeoutMs = 600000, o
 
             settled = true;
             clearTimeout(timer);
+            child.stdout.destroy();
+            child.stderr.destroy();
+            child.unref();
             outLines?.end();
             errLines?.end();
             resolve({
@@ -383,8 +230,7 @@ export function spawnCapture(exe, args, { cwd, env, input, timeoutMs = 600000, o
         };
         const timer = setTimeout(() => {
             timedOut = true;
-            killTree(child);
-            setTimeout(() => finish(124), 1500);
+            void killTree(child.pid).then(() => setTimeout(() => finish(124), 500));
         }, timeoutMs);
         child.stdout.on("data", (d) => {
             out.push(d);
@@ -408,40 +254,6 @@ const clipText = (s, n) => {
     s = String(s ?? "");
     return s.length > n ? s.slice(0, n - 1) + "…" : s;
 };
-
-export function pruneRuns() {
-    try {
-        const dir = runsDir();
-        const names = fs.readdirSync(dir);
-        const prune = (re, keep) => {
-            const fin = [];
-            for (const n of names) {
-                if (!re.test(n))
-                    continue;
-
-                const f = path.join(dir, n);
-                const j = readJson(f, null);
-                if (!j || j.status === "running")
-                    continue;
-
-                let m = 0;
-                try {
-                    m = fs.statSync(f).mtimeMs;
-                } catch {}
-                fin.push({ f, m });
-            }
-
-            fin.sort((x, y) => y.m - x.m);
-            for (const { f } of fin.slice(keep)) {
-                try {
-                    fs.unlinkSync(f);
-                } catch {}
-            }
-        };
-        prune(/^run-.*\.json$/, 80);
-        prune(/^swarm-.*\.json$/, 30);
-    } catch {}
-}
 
 export class RunTracker {
     constructor(init = {}) {
@@ -474,13 +286,16 @@ export class RunTracker {
             tokens: { in: 0, cache: 0, out: 0 },
             costUsd: 0,
             fallbackUsed: false,
+            fallbackFrom: [],
+            sessionIds: [],
             errorReason: null,
             currentAction: null,
             steps: [],
             outputTail: "",
             ...init,
         };
-        this.file = path.join(runsDir(), `${this.d.id}.json`);
+        this.file = recordFile(this.d.id);
+        this.stopping = false;
         this.started = false;
         this.last = 0;
         this.timer = null;
@@ -532,13 +347,13 @@ export class RunTracker {
     }
 
     step(kind, summary, tool) {
-        summary = clipText(String(summary ?? "").replace(/\s+/g, " ").trim(), 200);
+        summary = clipText(String(summary ?? "").replace(/\s+/g, " ").trim(), 600);
         if (!summary)
             return;
 
         const prev = this.d.steps[this.d.steps.length - 1];
         if (!(prev && prev.kind === kind && prev.summary === summary)) {
-            this.d.steps.push({ ts: new Date().toISOString(), kind, ...(tool ? { tool } : {}), summary });
+            this.d.steps.push({ ts: new Date().toISOString(), kind, tool: tool || "", summary });
             if (this.d.steps.length > 60)
                 this.d.steps.splice(0, this.d.steps.length - 60);
         }
@@ -558,14 +373,9 @@ export class RunTracker {
         this.started = true;
         this.t0 = Date.now();
         this.d.startedAt = new Date(this.t0).toISOString();
-        pruneRuns();
         this._sig = (sig) => {
-            const cp = this.d.childPid;
-            if (cp)
-                killTree({ pid: cp, kill: (s) => { try { process.kill(cp, s); } catch {} } });
-
-            this._end("stopped", `Stopped by ${sig}`);
-            process.exit(sig === "SIGINT" ? 130 : 143);
+            if (!this.stopping)
+                void this.stop(sig);
         };
         this._exit = () => {
             if (this.d.status === "running")
@@ -575,9 +385,28 @@ export class RunTracker {
         process.on("SIGTERM", this._sig);
         process.on("exit", this._exit);
         this.write(true);
+        this.heartbeat = setInterval(() => this.write(true), HEARTBEAT_MS);
+        this.heartbeat.unref();
+    }
+
+    async stop(signal) {
+        this.stopping = true;
+        await killTree(this.d.childPid);
+        this._end("stopped");
+        await finishWorktree(this.id);
+        process.exit(signal === "SIGINT" ? 130 : 143);
+    }
+
+    addSession(sessionId) {
+        this.set({ sessionId });
+        if (!this.d.sessionIds.includes(sessionId))
+            this.d.sessionIds.push(sessionId);
+
+        this.write(true);
     }
 
     _end(status, reason) {
+        clearInterval(this.heartbeat);
         this.d.status = status;
         this.d.endedAt = new Date().toISOString();
         this.d.durationMs = Date.now() - this.t0;
@@ -589,7 +418,7 @@ export class RunTracker {
     }
 
     finish(status, patch = {}) {
-        if (!this.started)
+        if (!this.started || this.stopping)
             return;
 
         if (patch.outputText != null)
@@ -604,7 +433,16 @@ export class RunTracker {
     }
 }
 
-export function resolveCandidates(cfg, categoryId, ov = {}) {
+function checkModels(resolved) {
+    const invalid = resolved.candidates?.find((candidate) => candidate.model && !MODEL_RE.test(candidate.model));
+    return invalid ? { error: `The model name "${invalid.model}" is not valid. Choose another in Prism -> Routing.` } : resolved;
+}
+
+export function resolveCandidates(cfg, categoryId, overrides = {}) {
+    return checkModels(findCandidates(cfg, categoryId, overrides));
+}
+
+function findCandidates(cfg, categoryId, ov) {
     const ompBin = findOmpExe();
     if (!ompBin)
         return { error: "OMP binary is not installed. Install OMP inside Tern Settings -> Agents." };
@@ -612,10 +450,13 @@ export function resolveCandidates(cfg, categoryId, ov = {}) {
     const cat = cfg.categories[categoryId] || cfg.categories.general;
     const effort = ov.effort || cat.effort || cfg.settings?.defaultEffort || "balanced";
     const mapProv = (p) => (p === "claude" ? "anthropic" : p);
+    if (!Object.hasOwn(THINK_MAP, String(effort).toLowerCase()))
+        return { error: `The effort "${effort}" is not known. Use one of: ${Object.keys(THINK_MAP).join(", ")}.` };
+
     const make = (provider, model, role) => {
         const mp = mapProv(provider);
         const m = model || cfg.ompDefaults?.[mp] || "";
-        return { provider: mp, profile: "omp", authType: "omp", model: m, effort, role, ready: true, reason: "omp native" };
+        return { provider: mp, profile: "omp", authType: "omp", model: m, selector: m.includes("/") || !mp ? m : m ? `${mp}/${m}` : mp, limitKey: m.includes("/") ? m : `${mp}/${m}`, effort, role, ready: true, reason: "omp native" };
     };
     const out = [];
     const dup = (c) => out.some((o) => o.provider === c.provider && o.model === c.model);
@@ -632,13 +473,16 @@ export function resolveCandidates(cfg, categoryId, ov = {}) {
         if (!r?.provider)
             continue;
 
+        if (!OMP_PROVIDER_RE.test(r.provider))
+            return { error: `The provider name "${r.provider}" is not valid. Choose another in Prism -> Routing.` };
+
         const c = make(r.provider, ov.model || r.model, role);
         if (!dup(c))
             out.push(c);
     }
 
     if (!out.length)
-        return { error: `Denied: no OMP primary/fallback route is configured for category '${categoryId}'. Configure it in Prism -> Routing.` };
+        out.push(make("", ov.model, "default"));
 
     return { category: categoryId, candidates: out };
 }
@@ -694,8 +538,10 @@ export function resolveMcpsForTask(cfg, categoryId, promptText, explicitMcpIds =
         }
     }
 
+    const names = matched.length ? readOmpServerNames() : [];
     const attachedMcps = matched.map(({ mcp, reason }) => ({
         id: mcp.id,
+        ompName: ompServerName(names, mcp) || mcp.ompName || mcp.id,
         name: mcp.name || mcp.id,
         transport: mcp.transport || "http",
         reason,
@@ -779,6 +625,7 @@ export function logUsage(entry) {
             costUsd: Number(entry.costUsd) > 0 ? Number(entry.costUsd) : 0,
             errorReason: entry.errorReason ? String(entry.errorReason).replace(/\s+/g, " ").slice(0, 200) : null,
             limitHit: !!entry.limitHit,
+            abandoned: entry.abandoned || [],
             mcps: Array.isArray(entry.mcps) ? entry.mcps : [],
             promptPreview: preview,
         });
@@ -789,7 +636,7 @@ export function logUsage(entry) {
 
 const VALUE_FLAGS = new Set(["category", "provider", "profile", "model", "effort", "prompt", "prompt-file", "cwd", "permission-mode", "resume", "vault-note", "project", "timeout", "run-id", "swarm-id", "task-id"]);
 const LIST_FLAGS = { "add-dir": "addDirs", mcp: "mcps" };
-const BOOL_FLAGS = new Set(["raw-json", "help", "version"]);
+const BOOL_FLAGS = new Set(["raw-json", "worktree", "help", "version"]);
 
 export function parseArgs(argv) {
     const a = { addDirs: [], mcps: [], positional: [] };
@@ -812,13 +659,6 @@ export function parseArgs(argv) {
             const v = inline ?? argv[++i];
             if (v)
                 a[LIST_FLAGS[key]].push(v);
-        } else if (key === "worktree") {
-            if (inline != null)
-                a.worktree = inline || true;
-            else if (argv[i + 1] && !argv[i + 1].startsWith("--"))
-                a.worktree = argv[++i];
-            else
-                a.worktree = true;
         } else if (VALUE_FLAGS.has(key))
             a[key] = inline ?? argv[++i];
         else if (BOOL_FLAGS.has(key))
@@ -839,45 +679,93 @@ Usage: node run-worker.mjs [--category <id>] (--prompt <text> | --prompt-file <p
     --resume <session_id>   --add-dir <dir> (repeatable)
     --mcp <id>              attach a configured MCP (repeatable); others auto-match by category/keywords
     --vault-note <rel/path.md>  persist full output into this project's Vault
-    --project <slug>        target a specific project Vault (default: resolved from --cwd / active project)
+    --project <slug>        target a specific project Vault (default: the project of --cwd)
+    --worktree              work in an isolated copy of the git repository; the changes are saved as a patch to apply or discard
     --run-id <id>  --swarm-id <id>  --task-id <label>   live telemetry identifiers
     --timeout <sec>         timeout in seconds (default: settings.defaultTimeoutSeconds or 600)
     --raw-json              print raw OMP JSON stream
 `;
 
-export function classifyFailure(text, exitCode) {
-    const t = String(text || "");
-    if (/\b429\b|rate[_ ]limit|quota|insufficient_quota|out of tokens|usage limit|credit balance|spending limit|hit your limit|overloaded_error|resource_exhausted|limit reached/i.test(t))
-        return { code: "tokens_exhausted", label: "Out of tokens / usage limit reached" };
+const AUTH_ERROR = /authenticat|oauth|expired|unauthorized|\b40[13]\b|not logged in|\blogin\b|invalid api key/i;
 
-    if (/authenticate|oauth|expired|unauthorized|\b40[13]\b|not logged in|invalid api key/i.test(t))
-        return { code: "auth_error", label: "Authentication expired / signed out" };
+function failureKind(message) {
+    if (!message)
+        return "other";
 
-    if (exitCode === 124 || /timed out|timeout/i.test(t))
-        return { code: "timeout", label: "Worker timed out" };
+    if (isLimitError(message))
+        return "limit";
 
-    const first = t.replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/).map((l) => l.trim()).find(Boolean) || "";
-    return { code: "provider_error", label: first.slice(0, 160) || "Unknown provider error" };
+    return AUTH_ERROR.test(message) ? "auth" : "other";
+}
+
+const NO_MODEL_ERROR = /\bno (?:default |usable |available )?models?\b|\bmodel\b.*\bnot (?:found|available)\b/i;
+const FAILURE_CODES = { limit: "tokens_exhausted", auth: "auth_error", timeout: "timeout" };
+
+function describeFailure({ errorKind, errorMsg }) {
+    if (errorKind === "no_model")
+        return `${shortError(errorMsg).split(/(?<=[.!?])\s/)[0]} Choose a model in Prism, Routing.`;
+
+    const text = errorKind === "timeout" ? errorMsg : errorKind === "limit" ? plainError(errorMsg) : shortError(errorMsg);
+    const sentence = /[.!?…]$/.test(text) ? text : `${text}.`;
+    return errorKind === "auth" ? `${sentence} Sign in to this provider again in OMP.` : sentence;
 }
 
 const fail = (errorKind, errorMsg, extra = {}) => ({ ok: false, errorKind, errorMsg: String(errorMsg || "").trim(), ...extra });
+
+function findResumable(value) {
+    if (/[\\/]|\.jsonl$/.test(value))
+        return { args: ["--resume", value], file: path.resolve(value) };
+
+    const matching = (dir) => [...indexSessions(dir)].find(([id]) => id.startsWith(value.toLowerCase()))?.[1];
+    const own = matching(sessionsDir());
+    if (own)
+        return { args: ["--session-dir", sessionsDir(), "--resume", value], file: own };
+
+    const root = path.join(ompAgentDir(), "sessions");
+    const folders = fs.existsSync(root) ? fs.readdirSync(root).map((name) => path.join(root, name)) : [];
+    return { args: ["--resume", value], file: folders.map(matching).find(Boolean) };
+}
+
+function allowLongPaths(env) {
+    const count = Number(env.GIT_CONFIG_COUNT) || 0;
+    Object.assign(env, { GIT_CONFIG_COUNT: String(count + 1), [`GIT_CONFIG_KEY_${count}`]: "core.longpaths", [`GIT_CONFIG_VALUE_${count}`]: "true" });
+}
+
+function modelLabel({ provider, model }) {
+    return model || (provider ? `${provider}'s default` : DEFAULT_MODEL_LABEL);
+}
+
+function labelOf(candidate) {
+    return candidate.model ? candidate.selector : modelLabel(candidate);
+}
+
+function learnModel(candidate, tracker, { provider, model }) {
+    if (candidate.model || !provider || !model)
+        return;
+
+    Object.assign(candidate, { provider, model, selector: `${provider}/${model}` });
+    tracker.set({ provider, model });
+    tracker.write(true);
+}
 
 async function runOmpCli(c, ctx) {
     const exe = findOmpExe();
     if (!exe)
         return fail("not_installed", "OMP binary is not installed. Install OMP inside Tern Settings -> Agents.");
 
-    const selector = c.model && c.model.includes("/") ? c.model : c.model ? `${c.provider}/${c.model}` : c.provider;
+    const { selector } = c;
     const args = ["-p", "--mode", "json", "--cwd", ctx.cwd];
     if (ctx.permissionMode === "bypassPermissions")
         args.push("--auto-approve");
     else
-        args.push("--approval-mode", APPROVAL_MAP[ctx.permissionMode] || "yolo");
+        args.push("--approval-mode", APPROVAL_MAP[ctx.permissionMode]);
 
-    if (ctx.a.resume)
-        args.push("--resume", String(ctx.a.resume));
-    else
-        args.push("--no-session");
+    if (ctx.a.resume) {
+        const { args: resumeArgs, file } = findResumable(String(ctx.a.resume));
+        args.push(...resumeArgs);
+        ctx.tracker.set({ sessionFile: file });
+    } else
+        args.push("--session-dir", sessionsDir());
 
     if (selector)
         args.push("--model", selector);
@@ -894,19 +782,21 @@ async function runOmpCli(c, ctx) {
         sysParts.push(ctx.systemHint);
 
     if (ctx.notesBlock)
-        sysParts.push(`[USER PERSISTENT NOTES] Always follow these user rules:\n${ctx.notesBlock}`);
+        sysParts.push(`[USER PERSISTENT NOTES] Always follow these user rules:\n\n${ctx.notesBlock}`);
 
     if (ctx.mcpHintBlock)
         sysParts.push(ctx.mcpHintBlock);
 
-    if (sysParts.length)
-        args.push("--append-system-prompt", sysParts.join("\n\n"));
+    if (ctx.worktreeHint)
+        sysParts.push(ctx.worktreeHint);
 
-    if (ctx.cfg?.settings?.strictMcpScoping !== false) {
-        const allowedMcps = ["prism", ...(ctx.attachedMcps || []).map((m) => m.id)];
+    if (ctx.cfg.settings.strictMcpScoping !== false) {
+        const allowedMcps = ["prism", ...ctx.attachedMcps.map((mcp) => mcp.ompName)];
         args.push("--only-mcp", [...new Set(allowedMcps)].join(","));
     }
 
+    writeFileAtomic(systemPromptFile(ctx.tracker.id), sysParts.join("\n\n"));
+    args.push("--append-system-prompt", systemPromptFile(ctx.tracker.id));
     const env = { ...process.env, NO_COLOR: "1", PRISM_WORKER: "1" };
     if (ctx.projectVault?.path)
         env.AI_ORCHESTRATOR_VAULT = ctx.projectVault.path;
@@ -914,11 +804,14 @@ async function runOmpCli(c, ctx) {
     if (ctx.projectVault?.id)
         env.AI_ORCHESTRATOR_PROJECT = ctx.projectVault.id;
 
+    if (ctx.worktreeHint)
+        allowLongPaths(env);
+
     return new Promise((resolve) => {
-        const sp = buildSpawn(exe, args, { cwd: ctx.cwd, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
         let child;
         try {
-            child = spawn(sp.file, sp.argv, sp.opts);
+            const command = programCommand(exe, args);
+            child = spawn(command.file, command.args, { ...command.options, cwd: ctx.cwd, env, windowsHide: true, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"] });
         } catch (err) {
             return resolve(fail("other", `OMP spawn failed: ${err.message}`));
         }
@@ -928,7 +821,7 @@ async function runOmpCli(c, ctx) {
 
         if (child.pid) {
             ctx.tracker.set({ childPid: child.pid, via: "omp" });
-            ctx.tracker.step("status", `Running OMP (${selector || "default"})`);
+            ctx.tracker.step("status", `Running OMP (${labelOf(c)})`);
             ctx.tracker.write(true);
         }
 
@@ -937,13 +830,15 @@ async function runOmpCli(c, ctx) {
         let stderr = "";
         let sessionId = null;
         let textOut = "";
+        let lastStop = "";
+        let lastError = "";
         const usage = { in: 0, cache: 0, out: 0, total: 0 };
         let costUsd = 0;
         let timedOut = false;
         const timer = setTimeout(() => {
             timedOut = true;
-            killTree(child);
-        }, Math.max(5000, ctx.remainingMs()));
+            void killTree(child.pid);
+        }, Math.max(1000, ctx.remainingMs()));
 
         const handleLine = (line) => {
             const s = line.trim();
@@ -963,13 +858,18 @@ async function runOmpCli(c, ctx) {
 
             if (ev.type === "session" && ev.id) {
                 sessionId = ev.id;
-                ctx.tracker.set({ sessionId });
+                ctx.tracker.addSession(sessionId);
             } else if (ev.type === "tool_execution_start") {
                 const tName = ev.toolName || ev.name || "tool";
                 const argTxt = ev.args ? JSON.stringify(ev.args).slice(0, 140) : "";
                 ctx.tracker.step("tool", argTxt ? `${tName}: ${argTxt}` : `Tool: ${tName}`, tName);
-            } else if (ev.type === "message_end" && ev.message?.role === "assistant") {
+            } else if (ev.type === "message_start" && ev.message?.role === "assistant")
+                learnModel(c, ctx.tracker, ev.message);
+            else if (ev.type === "message_end" && ev.message?.role === "assistant") {
                 const msg = ev.message;
+                learnModel(c, ctx.tracker, msg);
+                lastStop = msg.stopReason || "";
+                lastError = msg.errorMessage || "";
                 const txt = (msg.content || []).filter((b) => b.type === "text" && b.text).map((b) => b.text).join("\n");
                 if (txt) {
                     textOut = txt;
@@ -1007,16 +907,25 @@ async function runOmpCli(c, ctx) {
         });
         child.on("close", (code) => {
             clearTimeout(timer);
+            if (ctx.tracker.stopping)
+                return;
+
             if (buf.trim())
                 handleLine(buf);
 
-            if (timedOut)
-                return resolve(fail("timeout", `OMP timed out after ${ctx.timeoutSec}s`, { raw: rawOut }));
+            const spent = { raw: rawOut, sessionId, usage, costUsd };
 
-            if (code !== 0 && !textOut) {
-                const msg = (stderr || `OMP exited with code ${code}`).trim().slice(0, 500);
-                const kind = /rate.?limit|quota|429|limit/i.test(msg) ? "limit" : /auth|login|unauthori|401/i.test(msg) ? "auth" : "other";
-                return resolve(fail(kind, msg, { raw: rawOut }));
+            if (timedOut)
+                return resolve(fail("timeout", `The agent did not finish within ${ctx.timeoutSec} seconds.`, spent));
+
+            if (lastStop === "aborted")
+                return resolve(fail("stopped", "Stopped before it finished.", spent));
+
+            const answered = lastStop === "stop" && textOut;
+            if (!answered && (code !== 0 || lastStop === "error")) {
+                const message = (lastError || stderr || `OMP exited with code ${code}`).trim().slice(0, 2000);
+                const kind = !c.model && NO_MODEL_ERROR.test(message) ? "no_model" : failureKind(lastError);
+                return resolve(fail(kind, message, spent));
             }
 
             resolve({ ok: true, text: textOut, sessionId, usage, costUsd, model: c.model, via: "omp", raw: rawOut });
@@ -1037,16 +946,14 @@ function vaultTarget(vault, rel) {
     return abs.startsWith(root + path.sep) ? abs : null;
 }
 
-function writeVaultNote(abs, rel, header, body) {
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
+function writeVaultNote(vault, file, rel, header, body) {
     const stamp = new Date().toISOString();
+    const title = path.basename(rel, path.extname(rel));
     const section = `## ${stamp}\n\n\`${header}\`\n\n${body.trim()}\n`;
-    if (fs.existsSync(abs))
-        fs.appendFileSync(abs, `\n\n${section}`, "utf8");
-    else {
-        const title = path.basename(rel, path.extname(rel));
-        fs.writeFileSync(abs, `---\ntitle: ${title}\ntype: worker-output\nupdated: ${stamp.slice(0, 10)}\ntags:\n  - prism/worker\n---\n\n# ${title}\n\n${section}`, "utf8");
-    }
+    withLock(path.resolve(vault), () => {
+        const previous = fs.existsSync(file) ? `${fs.readFileSync(file, "utf8")}\n\n` : `---\ntitle: ${title}\ntype: worker-output\nupdated: ${stamp.slice(0, 10)}\ntags:\n  - prism/worker\n---\n\n# ${title}\n\n`;
+        writeFileAtomic(file, `${previous}${section}`);
+    }, { timeoutMs: 10000 });
 }
 
 function readStdinAll() {
@@ -1061,15 +968,143 @@ function readStdinAll() {
     });
 }
 
-const fmtTokens = (u = {}) => {
-    if (u.in != null || u.out != null)
-        return `tokens(in/cache/out)=${u.in || 0}/${u.cache || 0}/${u.out || 0}`;
+async function readPromptArgument(a) {
+    if (a["prompt-file"])
+        return fs.readFileSync(path.resolve(a["prompt-file"]), "utf8");
 
-    if (u.total)
-        return `tokens(total)=${u.total}`;
+    if (a.prompt && a.prompt !== "-")
+        return a.prompt;
 
-    return "tokens=n/a";
-};
+    return a.positional.length ? a.positional.join(" ") : readStdinAll();
+}
+
+function usageError(message) {
+    process.stderr.write(`${message}\n`);
+    return 2;
+}
+
+function printError(categoryId, message) {
+    console.log(`[AI WORKER] status=error | category=${categoryId} | provider=none | profile=omp | model=none | session_id=none | duration=0s | tokens=n/a`);
+    console.log("---");
+    console.log(message);
+}
+
+function refuse(a, message) {
+    if (a["run-id"]) {
+        const now = new Date().toISOString();
+        writeJsonAtomic(recordFile(a["run-id"]), { ...readJson(recordFile(a["run-id"])), id: a["run-id"], pid: process.pid, launcherPid: null, status: "error", errorReason: message, currentAction: message, updatedAt: now, endedAt: now });
+    }
+
+    return usageError(message);
+}
+
+function preferMcpRoute(cfg, categoryId, candidates, mcpRoute, a) {
+    if (!mcpRoute.override || a.model)
+        return candidates;
+
+    const { provider, model } = mcpRoute.override;
+    const preferred = resolveCandidates(cfg, categoryId, { provider, model: model || undefined, effort: a.effort }).candidates?.[0];
+    if (!preferred)
+        return candidates;
+
+    preferred.role = "mcp";
+    return [preferred, ...candidates.filter((candidate) => candidate.selector !== preferred.selector)];
+}
+
+function planCandidates(candidates, autoFallback) {
+    if (!autoFallback)
+        return { chain: candidates.slice(0, 1), skipped: [] };
+
+    const ordered = orderCandidates(candidates.slice(0, 2).map((candidate) => ({ selector: candidate.limitKey, candidate })), activeLimits());
+    const chain = ordered.candidates.map(({ candidate }) => candidate);
+    const limited = new Map(ordered.skipped.map((entry) => [entry.selector, entry]));
+    if (limited.has(chain[0].limitKey))
+        return { chain, skipped: [] };
+
+    return { chain, skipped: chain.filter(({ limitKey }) => limited.has(limitKey)).map((candidate) => ({ ...limited.get(candidate.limitKey), selector: labelOf(candidate) })) };
+}
+
+function describeSkip({ selector, until }) {
+    const time = new Date(until).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    return { selector, reason: `Skipped because its usage limit lasts until ${time}.` };
+}
+
+function saveRouteHealth(candidate, save) {
+    const keys = new Set([candidate.model ? candidate.selector : "", candidate.provider ? candidate.limitKey : ""].filter((key) => key.length > 1 && key.includes("/")));
+    try {
+        for (const key of keys) {
+            save(key);
+        }
+    } catch (error) {
+        process.stderr.write(`[warn] The usage limit state of ${candidate.selector} could not be saved: ${error.message}\n`);
+    }
+}
+
+async function runCandidates(chain, ctx) {
+    const attempts = [];
+    for (const candidate of chain) {
+        const { tracker } = ctx;
+        tracker.set({ provider: candidate.provider, model: modelLabel(candidate), effort: candidate.effort });
+        if (attempts.length) {
+            const { candidate: previous, res } = attempts.at(-1);
+            const reason = describeFailure(res);
+            process.stderr.write(`[failover] ${previous.selector}: ${reason} Trying ${labelOf(candidate)}.\n`);
+            tracker.set({ fallbackUsed: true, childPid: null, fallbackFrom: [...tracker.d.fallbackFrom, { selector: previous.selector, reason }] });
+            tracker.step("status", `Trying the fallback ${labelOf(candidate)}`);
+        }
+
+        const before = Date.now();
+        const res = await runOmpCli(candidate, ctx);
+        if (res.ok)
+            saveRouteHealth(candidate, (key) => clearLimited(key, { before }));
+        else if (res.errorKind === "limit")
+            saveRouteHealth(candidate, (key) => markLimited(key, { until: parseLimitReset(res.errorMsg), reason: plainError(res.errorMsg) }));
+
+        attempts.push({ candidate, res });
+        if (res.ok || res.errorKind === "timeout" || res.errorKind === "stopped")
+            break;
+    }
+
+    return attempts;
+}
+
+function sumUsage(attempts) {
+    const total = { in: 0, cache: 0, out: 0, costUsd: 0 };
+    for (const { res } of attempts) {
+        total.in += res.usage?.in || 0;
+        total.cache += res.usage?.cache || 0;
+        total.out += res.usage?.out || 0;
+        total.costUsd += res.costUsd || 0;
+    }
+
+    return total;
+}
+
+function saveToVault(vault, target, note, header, text, startedAt) {
+    try {
+        const writtenByWorker = (fs.statSync(target, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= startedAt - 1000;
+        if (!writtenByWorker)
+            writeVaultNote(vault, target, note, header, text);
+
+        return `VAULT_NOTE: ${note} (${writtenByWorker ? "written by worker" : "written by runner"})`;
+    } catch (error) {
+        return `VAULT_NOTE: failed to write ${note}: ${error.message}`;
+    }
+}
+
+function describeWorktree(runId, worktree) {
+    if (worktree.state !== "ready")
+        return `ISOLATED COPY: ${worktree.message}`;
+
+    return `ISOLATED COPY: ${worktree.files} changed file(s), +${worktree.additions} -${worktree.deletions}. Your checkout is untouched. ${worktree.message} Apply or discard run ${runId} in Prism, or run: git apply "${patchFile(runId)}"`;
+}
+
+function describeMissingFallback(cfg, categoryId, candidates, autoFallback) {
+    if (candidates.length > 1 && !autoFallback)
+        return `The fallback ${labelOf(candidates[1])} was not tried because Auto-fallback is off. Turn it on in Prism -> Settings.`;
+
+    return `No fallback AI is configured for "${categoryId}". Add a fallback in Prism -> Routing or switch accounts in OMP.`;
+}
 
 export async function main(argv) {
     const a = parseArgs(argv);
@@ -1083,268 +1118,182 @@ export async function main(argv) {
         return 0;
     }
 
-    if (a.unknown) {
-        process.stderr.write(`Unknown option(s): ${a.unknown.join(", ")}\n${USAGE}`);
-        return 2;
+    if (a.unknown)
+        return usageError(`Unknown option(s): ${a.unknown.join(", ")}\n${USAGE}`);
+
+    let prompt = "";
+    try {
+        prompt = (await readPromptArgument(a)).replace(/^\uFEFF/, "").trim();
+    } catch (error) {
+        return usageError(`Cannot read --prompt-file: ${error.message}`);
     }
 
-    let prompt = a.prompt ?? "";
-    if (a["prompt-file"]) {
-        try {
-            prompt = fs.readFileSync(path.resolve(a["prompt-file"]), "utf8");
-        } catch (e) {
-            process.stderr.write(`Cannot read --prompt-file: ${e.message}\n`);
-            return 2;
-        }
-    } else if (!prompt && a.positional.length)
-        prompt = a.positional.join(" ");
-    else if (!prompt || prompt === "-")
-        prompt = await readStdinAll();
-
-    prompt = String(prompt).replace(/^\uFEFF/, "").trim();
-    if (!prompt) {
-        process.stderr.write(`Provide --prompt, --prompt-file, or pipe the prompt on stdin.\n${USAGE}`);
-        return 2;
-    }
+    if (!prompt)
+        return usageError(`Provide --prompt, --prompt-file, or pipe the prompt on stdin.\n${USAGE}`);
 
     const cwd = path.resolve(a.cwd || process.cwd());
-    if (!fs.existsSync(cwd)) {
-        process.stderr.write(`--cwd does not exist: ${cwd}\n`);
-        return 2;
-    }
+    if (!fs.existsSync(cwd))
+        return usageError(`--cwd does not exist: ${cwd}`);
+
+    if (a.worktree && a.resume)
+        return usageError("--worktree cannot be combined with --resume: a resumed session keeps working in its own folder.");
 
     const cfg = loadConfig();
-    const st = cfg.settings || DEFAULT_SETTINGS;
-    const permissionMode = a["permission-mode"] || (PERMISSION_MODES.includes(st.defaultPermissionMode) ? st.defaultPermissionMode : "bypassPermissions");
-    if (!PERMISSION_MODES.includes(permissionMode)) {
-        process.stderr.write(`Invalid --permission-mode '${permissionMode}'. Use: ${PERMISSION_MODES.join(", ")}\n`);
-        return 2;
-    }
+    const { settings } = cfg;
+    const permissionMode = a["permission-mode"] || settings.defaultPermissionMode;
+    if (!PERMISSION_MODES.includes(permissionMode))
+        return refuse(a, `The permission mode "${permissionMode}" is not known. Use one of: ${PERMISSION_MODES.join(", ")}.`);
 
-    const timeoutSec = Math.max(5, Number(a.timeout) || Number(st.defaultTimeoutSeconds) || 600);
+    const timeoutSec = Math.max(5, Number(a.timeout) || Number(settings.defaultTimeoutSeconds) || 600);
     const t0 = Date.now();
-    let categoryId = a.category || "auto";
-    let autoPicked = null;
-    if (categoryId === "auto") {
-        autoPicked = classifyTask(prompt, cfg.categories);
-        categoryId = autoPicked.category;
-    }
-
-    const promptPreview = prompt;
-    const track = st.logUsage !== false;
-    const resolved = resolveCandidates(cfg, categoryId, { provider: a.provider, model: a.model, effort: a.effort });
-    const unknownMcps = a.mcps.filter((id) => !cfg.mcps?.[id] || cfg.mcps[id].enabled === false);
+    const autoPicked = !a.category || a.category === "auto";
+    const categoryId = autoPicked ? classifyTask(prompt, cfg.categories).category : a.category;
+    const unknownMcps = a.mcps.filter((id) => !cfg.mcps[id] || cfg.mcps[id].enabled === false);
     if (unknownMcps.length)
         process.stderr.write(`[warn] --mcp ignored (not configured/enabled): ${unknownMcps.join(", ")}\n`);
 
-    const mcpRoute = resolveMcpsForTask(cfg, categoryId, prompt, a.mcps, { forcedProvider: !!a.provider });
-    if (!resolved.error && mcpRoute.override && !a.model) {
-        const ov = resolveCandidates(cfg, categoryId, { provider: mcpRoute.override.provider, model: mcpRoute.override.model || undefined, effort: a.effort });
-        const oc = ov.candidates?.[0];
-        if (oc?.ready) {
-            oc.role = "mcp";
-            resolved.candidates = [oc, ...resolved.candidates.filter((x) => !(x.provider === oc.provider && x.model === oc.model))];
-        }
-    }
-
-    if (resolved.error) {
-        if (track)
-            logUsage({ category: categoryId, status: "error", durationMs: Date.now() - t0, promptPreview });
-
-        console.log(`[AI WORKER] status=error | category=${categoryId} | provider=none | profile=omp | model=none | session_id=none | duration=0s | tokens=n/a`);
-        console.log("---");
-        console.log(resolved.error);
-        return 2;
-    }
-
-    const projectVault = resolveProjectVaultForCwd(cfg, cwd, a.project ? String(a.project) : undefined);
-    const vault = projectVault.path;
+    const project = resolveWorkerProject(cfg, cwd, a.project);
     const note = a["vault-note"] ? String(a["vault-note"]) : "";
-    const noteAbs = note ? vaultTarget(vault, note) : null;
+    const noteAbs = note ? vaultTarget(project.path, note) : null;
     if (note && !noteAbs)
-        process.stderr.write(`[warn] --vault-note ignored: invalid relative path.\n`);
+        process.stderr.write("[warn] --vault-note ignored: invalid relative path.\n");
 
-    const directive = noteAbs
-        ? `\n\n[VAULT PERSISTENCE] Save detailed findings and logs to Vault note '${note}' via bash using \`mcp__prism_vault_write\` / \`mcp__prism_vault_patch\` / \`mcp__prism_vault_append\` with \`--project "${cwd.replace(/\\/g, "/")}"\`; if unavailable, write directly to ${noteAbs}. Return only a concise structured summary (<= 20 lines) to stdout.`
-        : "";
-    const systemHint = String((cfg.categories[categoryId] || {}).systemHint || "").trim();
-    let notesBlock = "";
-    for (const n of Array.isArray(cfg.notes) ? cfg.notes : []) {
-        if (!n || n.enabled === false || typeof n.content !== "string" || !n.content.trim())
-            continue;
-
-        if (n.scope !== "global" && n.scope !== categoryId)
-            continue;
-
-        const block = `### ${n.title || n.id}\n${n.content.trim()}`;
-        if (notesBlock.length + block.length + 2 > 24000)
-            break;
-
-        notesBlock += (notesBlock ? "\n\n" : "") + block;
-    }
-
-    const c00 = resolved.candidates[0];
+    const requested = { provider: a.provider, model: a.model, mcps: a.mcps, addDirs: a.addDirs.map((dir) => path.resolve(dir)), timeout: a.timeout, permissionMode: a["permission-mode"] };
     const tracker = new RunTracker({
         id: a["run-id"] || undefined,
         swarmId: a["swarm-id"] || null,
         taskId: a["task-id"] || null,
-        project: projectVault.id,
+        project: project.id,
         cwd,
         category: categoryId,
-        provider: c00.provider,
-        profile: "omp",
-        model: c00.model,
-        effort: c00.effort,
+        provider: a.provider || null,
+        model: a.model || null,
+        effort: a.effort || null,
+        requested,
         vaultNote: noteAbs ? note : null,
         promptPreview: clipText(prompt.replace(/\s+/g, " "), 240),
-        prompt: prompt.slice(0, 4000),
+        prompt: prompt.slice(0, STORED_PROMPT_CHARS),
     });
+    const logRun = (entry) => {
+        if (settings.logUsage !== false)
+            logUsage({ category: categoryId, durationMs: Date.now() - t0, promptPreview: prompt, ...entry });
+    };
+    if (path.resolve(a["prompt-file"] || "") !== promptFile(tracker.id))
+        savePrompt(tracker.id, prompt);
 
+    tracker.start();
+    if (!a["swarm-id"])
+        void pruneRuns().catch((error) => process.stderr.write(`[warn] Old runs could not be cleaned up: ${error.message}\n`));
+
+    const resolved = resolveCandidates(cfg, categoryId, { provider: a.provider, model: a.model, effort: a.effort });
+    if (resolved.error) {
+        tracker.finish("error", { errorReason: resolved.error });
+        logRun({ status: "error", errorReason: resolved.error });
+        printError(categoryId, resolved.error);
+        return 2;
+    }
+
+    const mcpRoute = resolveMcpsForTask(cfg, categoryId, prompt, a.mcps, { forcedProvider: !!a.provider });
+    const attachedIds = mcpRoute.attachedMcps.map((mcp) => mcp.id);
+    const candidates = preferMcpRoute(cfg, categoryId, resolved.candidates, mcpRoute, a);
+    const autoFallback = settings.autoFallback !== false;
+    const { chain, skipped } = planCandidates(candidates, autoFallback);
+    tracker.set({ provider: chain[0].provider, model: modelLabel(chain[0]), effort: chain[0].effort, mcps: attachedIds, fallbackUsed: skipped.length > 0, fallbackFrom: skipped.map(describeSkip) });
+    for (const { selector, reason } of tracker.d.fallbackFrom) {
+        tracker.step("status", `${selector}: ${reason}`);
+    }
+
+    let isolated = null;
+    if (a.worktree) {
+        tracker.step("status", "Preparing an isolated copy of the repository");
+        try {
+            isolated = await createWorktree({ runId: tracker.id, cwd });
+        } catch (error) {
+            tracker.finish("error", { errorReason: error.message });
+            printError(categoryId, error.message);
+            return 1;
+        }
+    }
+
+    const directive = noteAbs
+        ? `\n\n[VAULT PERSISTENCE] Save detailed findings and logs to Vault note '${note}' via bash using \`mcp__prism_vault_write\` / \`mcp__prism_vault_patch\` / \`mcp__prism_vault_append\` with \`--project "${cwd.replace(/\\/g, "/")}"\`; if unavailable, write directly to ${noteAbs}. Return only a concise structured summary (<= 20 lines) to stdout.`
+        : "";
     const ctx = {
         a,
         cfg,
-        cwd,
+        cwd: isolated ? isolated.cwd : cwd,
         permissionMode,
         timeoutSec,
-        projectVault,
-        systemHint,
-        notesBlock,
+        projectVault: project,
+        systemHint: String((cfg.categories[categoryId] || {}).systemHint || "").trim(),
+        notesBlock: renderNotes(notesForRoute(cfg, categoryId), NOTE_BUDGET),
         attachedMcps: mcpRoute.attachedMcps,
-        mcpHintBlock: mcpRoute.attachedMcps.length ? `[ATTACHED MCPs]\n${mcpRoute.attachedMcps.map((m) => `- ${m.id}${m.usageHint ? `: ${m.usageHint}` : ""}`).join("\n")}` : "",
+        mcpHintBlock: mcpRoute.attachedMcps.length ? `[ATTACHED MCPs]\n${mcpRoute.attachedMcps.map((m) => `- ${m.ompName}${m.usageHint ? `: ${m.usageHint}` : ""}`).join("\n")}` : "",
+        worktreeHint: isolated ? `[ISOLATED COPY] You work in a private copy of the repository at ${isolated.cwd}. Paths under ${cwd} in the task mean the same files under ${isolated.cwd}; never edit files under ${cwd}. Files ignored by git, such as installed dependencies, are not in the copy. Prism collects your changes when you finish, so do not commit or push.` : "",
         prompt: prompt + directive,
         tracker,
         remainingMs: () => Math.max(1000, timeoutSec * 1000 - (Date.now() - t0)),
     };
+    const attempts = await runCandidates(chain, ctx);
+    const { candidate: shown, res: finalRes } = attempts.at(-1);
+    const { ok } = finalRes;
+    if (isolated)
+        tracker.step("status", "Collecting the changes from the isolated copy");
 
-    const attempts = [];
-    let win = null;
-    let used = null;
-    const chain = st.autoFallback === false ? resolved.candidates.slice(0, 1) : resolved.candidates.slice(0, 2);
-    const attachedIds = mcpRoute.attachedMcps.map((m) => m.id);
-    for (const c of chain) {
-        tracker.set({ provider: c.provider, profile: "omp", model: c.model, effort: c.effort, mcps: attachedIds, via: "omp" });
-        if (attempts.length) {
-            const prev = attempts[attempts.length - 1];
-            process.stderr.write(`[failover] ${prev.c.provider}/${prev.c.model} failed (${prev.res.errorKind}); retrying on fallback ${c.provider}/${c.model}\n`);
-            tracker.set({ fallbackUsed: true, childPid: null });
-            tracker.step("status", `Retrying on fallback ${c.provider}/${c.model}`);
-            tracker.write(true);
-        } else
-            tracker.start();
+    const worktree = isolated ? await finishWorktree(tracker.id) : null;
+    if (worktree)
+        tracker.step("status", worktree.message);
 
-        const res = await runOmpCli(c, ctx);
-        if (res.ok) {
-            win = res;
-            used = c;
-            break;
-        }
-
-        attempts.push({ c, res });
-        if (res.errorKind === "timeout")
-            break;
-    }
-
-    const dur = ((Date.now() - t0) / 1000).toFixed(1);
-    const last = attempts[attempts.length - 1];
-    const shown = used || last.c;
-    const model = win?.model || shown.model;
-    const fellBack = used && attempts.length ? attempts[0].c.provider : null;
-    const fallbackUsed = !!fellBack;
-    const finalRes = win || last.res;
-    const u = (win && win.usage) || {};
-    const finalStatus = win ? "ok" : "denied";
-    const failures = attempts.map(({ c, res }) => ({ c, fail: classifyFailure(res.errorKind === "timeout" ? `timeout ${res.errorMsg}` : `${res.errorMsg}`, res.errorKind === "timeout" ? 124 : 1), res }));
-    const errorReason = win ? null : failures.map((f) => `${f.c.provider}/omp: ${f.fail.code} - ${f.fail.label}`).join("; ");
-    const limitHit = failures.some((f) => f.fail.code === "tokens_exhausted");
-    const trkStatus = win ? "ok" : attempts.some((x) => x.res.errorKind === "timeout") ? "timeout" : "error";
-    tracker.finish(trkStatus, {
-        model,
-        via: "omp",
-        tokens: win ? { in: u.in ?? u.total ?? 0, cache: u.cache || 0, out: u.out || 0 } : undefined,
-        costUsd: finalRes.costUsd || 0,
-        sessionId: finalRes.sessionId || tracker.d.sessionId || null,
+    const usage = sumUsage(attempts);
+    const errorReason = ok ? null : describeFailure(finalRes);
+    const status = ok ? "ok" : ["timeout", "stopped"].includes(finalRes.errorKind) ? finalRes.errorKind : "error";
+    const fallbackUsed = shown !== candidates[0];
+    tracker.finish(status, { tokens: { in: usage.in, cache: usage.cache, out: usage.out }, costUsd: usage.costUsd, errorReason, outputText: ok ? finalRes.text : finalRes.text || errorReason });
+    logRun({
+        provider: shown.provider,
+        model: shown.model,
+        status,
+        inputTokens: usage.in,
+        cacheReadTokens: usage.cache,
+        outputTokens: usage.out,
+        costUsd: usage.costUsd,
+        sessionId: finalRes.sessionId,
+        vaultNote: ok && noteAbs ? note : null,
+        fallbackUsed,
         errorReason,
-        outputText: win ? win.text || "" : String(last?.res.errorMsg || ""),
+        limitHit: finalRes.errorKind === "limit",
+        abandoned: attempts.slice(0, -1).map(({ candidate, res }) => ({ selector: candidate.selector, limitHit: res.errorKind === "limit" })),
+        mcps: attachedIds,
     });
-    const logRun = (vaultNoteUsed) => {
-        if (!track)
-            return;
-
-        logUsage({
-            category: categoryId,
-            provider: shown.provider,
-            profile: "omp",
-            model,
-            status: finalStatus,
-            durationMs: Date.now() - t0,
-            inputTokens: u.in ?? u.total ?? 0,
-            cacheReadTokens: u.cache || 0,
-            outputTokens: u.out || 0,
-            sessionId: finalRes.sessionId || null,
-            vaultNote: vaultNoteUsed || null,
-            fallbackUsed,
-            costUsd: finalRes.costUsd || 0,
-            errorReason,
-            limitHit,
-            mcps: attachedIds,
-            promptPreview,
-        });
-    };
-
     if (a["raw-json"]) {
-        logRun(noteAbs ? note : null);
-        const rawOut = win ? win.raw : last.res.raw;
-        process.stdout.write((rawOut || JSON.stringify({ ok: !!win, error: last?.res.errorMsg })) + "\n");
-        return win ? 0 : 1;
+        process.stdout.write(`${finalRes.raw || JSON.stringify({ ok, error: finalRes.errorMsg })}\n`);
+        return ok ? 0 : 1;
     }
 
-    const sid = (win ? win.sessionId : last.res.sessionId) || "none";
-    const tokens = win ? fmtTokens(win.usage) : "tokens=n/a";
-    const extras = [win ? "via=omp" : null, fellBack ? `fallback_from=${fellBack}` : null, fallbackUsed ? "fallback_used=true" : null, autoPicked ? "classified=auto" : null, attachedIds.length ? `mcps=${attachedIds.join(",")}` : null].filter(Boolean);
-    const header = `[AI WORKER] status=${finalStatus} | category=${categoryId} | provider=${shown.provider} | profile=omp | model=${model} | session_id=${sid} | duration=${dur}s | ${tokens}${extras.length ? " | " + extras.join(" | ") : ""}`;
-
-    const lines = [header];
-    if (win) {
-        let vaultInfo = "";
-        if (noteAbs) {
-            let workerWrote = false;
-            try {
-                workerWrote = fs.statSync(noteAbs).mtimeMs >= t0 - 1000;
-            } catch {}
-            try {
-                if (!workerWrote)
-                    writeVaultNote(noteAbs, note, header, win.text || "(empty result)");
-
-                vaultInfo = `VAULT_NOTE: ${note} (${workerWrote ? "written by worker" : "written by runner"})`;
-            } catch (e) {
-                vaultInfo = `VAULT_NOTE: failed to write ${note}: ${e.message}`;
-            }
+    const details = [`category=${categoryId}`, `provider=${shown.provider || "omp"}`, "profile=omp", `model=${modelLabel(shown)}`];
+    if (!ok) {
+        const lines = [`[AI WORKER] ${["status=denied", ...details, `reason=${FAILURE_CODES[finalRes.errorKind] || finalRes.errorKind}`, `session_id=${finalRes.sessionId || "none"}`].join(" | ")}`, "---"];
+        for (const { candidate, res } of attempts) {
+            lines.push(`DENIED: ${labelOf(candidate)} failed. ${describeFailure(res)}`);
         }
 
-        logRun(noteAbs ? note : null);
-        lines.push("---", win.text || "(empty result)");
-        if (vaultInfo)
-            lines.push("", vaultInfo);
+        if (attempts.length < 2 && finalRes.errorKind !== "no_model" && status === "error")
+            lines.push(describeMissingFallback(cfg, categoryId, candidates, autoFallback));
 
-        process.stdout.write(lines.join("\n") + "\n");
-        return 0;
+        if (worktree)
+            lines.push("", describeWorktree(tracker.id, worktree));
+
+        process.stdout.write(`${lines.join("\n")}\n`);
+        return 1;
     }
 
-    logRun(null);
-    const f1 = failures[0];
-    const det = (f) => `${f.fail.label}${f.fail.code === "provider_error" ? "" : ` — ${String(f.res.errorMsg).replace(/\s+/g, " ").slice(0, 200)}`}`;
-    const header2 = `[AI WORKER] status=denied | category=${categoryId} | provider=${f1.c.provider} | profile=omp | model=${f1.c.model} | reason=${f1.fail.code}`;
-    if (failures.length >= 2) {
-        const f2 = failures[1];
-        lines.length = 0;
-        lines.push(header2, "---", `DENIED: Primary (${f1.c.provider}: ${det(f1)}) and fallback (${f2.c.provider}: ${det(f2)}) both failed.`);
-    } else {
-        lines.length = 0;
-        lines.push(header2, "---", `DENIED: ${f1.c.provider}/omp (${f1.c.model}) failed — ${f1.fail.label}. ${String(f1.res.errorMsg).replace(/\s+/g, " ").slice(0, 300)}`, `No fallback AI is configured for "${categoryId}". Add a fallback in Prism -> Routing or switch accounts in OMP.`);
-    }
-
-    process.stdout.write(lines.join("\n") + "\n");
-    return 1;
+    const extras = ["via=omp", fallbackUsed ? `fallback_from=${candidates[0].provider}` : "", fallbackUsed ? "fallback_used=true" : "", autoPicked ? "classified=auto" : "", attachedIds.length ? `mcps=${attachedIds.join(",")}` : ""].filter(Boolean);
+    const duration = ((Date.now() - t0) / 1000).toFixed(1);
+    const header = `[AI WORKER] ${["status=ok", ...details, `session_id=${finalRes.sessionId || "none"}`, `duration=${duration}s`, `tokens(in/cache/out)=${usage.in}/${usage.cache}/${usage.out}`, ...extras].join(" | ")}`;
+    const text = finalRes.text || "(empty result)";
+    const footers = [noteAbs ? saveToVault(project.path, noteAbs, note, header, text, t0) : "", worktree ? describeWorktree(tracker.id, worktree) : ""].filter(Boolean);
+    process.stdout.write(`${[header, "---", text, ...footers.map((footer) => `\n${footer}`)].join("\n")}\n`);
+    return 0;
 }
 
 function isMain() {
@@ -1357,12 +1306,14 @@ function isMain() {
 
 if (isMain()) {
     main(process.argv.slice(2)).then(
-        (code) => process.exit(typeof code === "number" ? code : 0),
+        (code) => {
+            process.exitCode = code;
+        },
         (e) => {
             console.log(`[AI WORKER] status=error | category=unknown | provider=none | profile=omp | model=none | session_id=none | duration=0s | tokens=n/a`);
             console.log("---");
             console.log(String(e?.stack || e));
-            process.exit(1);
+            process.exitCode = 1;
         },
     );
 }

@@ -1,0 +1,50 @@
+# seed: demo
+carly lua "tern.fs.mkdir('{workspace}/bin/deep')\ntern.fs.write('{workspace}/bin/game.exe', 'MZ')\ntern.fs.write('{workspace}/bin/notes.txt', 'text')"
+plugins run plugin.prism.disassembler
+expect-node "[data-key='da-browse']"
+expect-text "Tern only"
+click "[data-key='da-browse']"
+expect-node ".fb-row.is-dir"
+click "[data-key='fb-flt']"
+type "bi"
+wait 300
+click ".fb-row.is-dir"
+expect-node "[data-key='fb-rb-2']"
+click "[data-key='fb-tb-all']"
+expect-node "[data-key='fb-rb-3']"
+click "[data-key='fb-up']"
+expect-node "[data-key='fb-pl-1'].is-active"
+click "[data-key='fb-flt']"
+type "{workspace}/nowhere"
+key Enter
+expect-node ".toast.err"
+expect-node "[data-key='fb-pl-1'].is-active"
+click "[data-key='fb-flt']"
+type "{workspace}/bin"
+key Enter
+expect-node "[data-key='fb-rb-2']"
+click "[data-key='fb-tb-bin']"
+click ".fb-row-main"
+click "[data-key='fb-confirm']"
+wait 500
+expect-node "[data-key='da-rcb-1']"
+expect-node "[data-key='da-sel']"
+click "[data-key='da-clr']"
+click "[data-key='da-open-in']"
+type "{workspace}/bin/game.exe"
+key Enter
+expect-node ".toast.warn"
+shot opened
+click "[data-key='da-mo-6']"
+expect-node "[data-key='da-mo-6'].is-active"
+click "[data-key='da-id-300']"
+expect-node "[data-key='da-id-300'].is-active"
+click "[data-key='da-scan-dir']"
+expect-node "[data-key='fb-confirm']"
+pause 500
+click "[data-key='fb-confirm']"
+expect-node "[data-key='da-scan-rst']"
+wait 500
+click "[data-key='da-ban-1']"
+expect-node "[data-key='swn-go']:not(.is-disabled)"
+expect-node "[data-key='nav-swarm'].is-active"

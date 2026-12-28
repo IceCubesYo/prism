@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { createHome, isolatedEnv, sampleConfig, writeJson } from "./support.mjs";
+import { cpuMsOf, createHome, isolatedEnv, sampleConfig, writeJson } from "./support.mjs";
 
 let home;
 let share;
@@ -129,10 +129,9 @@ test("replacing custom routes names the ones that go", () => {
 });
 
 test("a large hostile text cannot stall an import", () => {
-    const started = performance.now();
     const text = "key".repeat(150000);
-    share.importSanitizedRoutingConfig(ownConfig(), sharedFile({ categories: { x: { label: text, description: text, systemHint: text, primary: null } } }));
-    assert.ok(performance.now() - started < 5000);
+    const spentMs = cpuMsOf(() => share.importSanitizedRoutingConfig(ownConfig(), sharedFile({ categories: { x: { label: text, description: text, systemHint: text, primary: null } } })));
+    assert.ok(spentMs < 3000, String(spentMs));
 });
 
 test("a shared server never takes the name of one OMP already has", () => {

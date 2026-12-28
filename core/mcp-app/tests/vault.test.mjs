@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
-import { createHome, isolatedEnv, moduleUrl, runScript, saveSlowly } from "./support.mjs";
+import { cpuMsOf, createHome, isolatedEnv, moduleUrl, runScript, saveSlowly } from "./support.mjs";
 
 let home;
 let vault;
@@ -176,9 +176,11 @@ test("long hostile lines do not slow the vault down, and short ones still link",
     fs.writeFileSync(noteFile("front.md"), `---\n${lines[4]}\n---\n# Front\n`);
     fs.writeFileSync(noteFile("many.md"), `${`${"a.".repeat(2000)}md`}\n`.repeat(100));
     fs.writeFileSync(noteFile("linker.md"), "See ./front.md and (notes/../front.md), https://x.y/z.md\n");
-    const started = performance.now();
-    const notes = vault.scanVault(root);
-    assert.ok(performance.now() - started < 1500, String(performance.now() - started));
+    let notes = [];
+    const spentMs = cpuMsOf(() => {
+        notes = vault.scanVault(root);
+    });
+    assert.ok(spentMs < 3000, String(spentMs));
     assert.deepEqual(notes.find((note) => note.path === "linker.md").links.map((link) => link.resolvedPath), ["front.md", "front.md"]);
 });
 

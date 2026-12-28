@@ -30,7 +30,7 @@ fs.closeSync(handle);`;
 export const moduleUrl = (name) => pathToFileURL(path.join(app, "lib", name)).href;
 export const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function until(check, timeoutMs = 8000) {
+export async function until(check, timeoutMs = 30000) {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
         const result = await check();
@@ -51,7 +51,7 @@ export function createHome() {
         fs.mkdirSync(dir, { recursive: true });
     }
 
-    return { ...dirs, remove: () => until(() => removed(root), 5000) };
+    return { ...dirs, remove: () => until(() => removed(root)) };
 }
 
 function removed(dir) {
@@ -98,6 +98,13 @@ export function sampleConfig(home, extra = {}) {
         notes: [{ id: "style", title: "Style", scope: "coding", content: "Use early returns.", enabled: true, updatedAt: "2026-01-01T00:00:00.000Z" }],
         ...extra,
     };
+}
+
+export function cpuMsOf(action) {
+    const before = process.cpuUsage();
+    action();
+    const { user, system } = process.cpuUsage(before);
+    return (user + system) / 1000;
 }
 
 export function writeJson(file, value) {

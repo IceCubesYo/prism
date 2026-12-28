@@ -122,17 +122,17 @@ test("a file Windows is just replacing is not taken for missing", { skip: proces
     fs.rmSync(leftover);
 });
 
-test("a file that really is empty or missing is filled without waiting", () => {
+test("a file that really is empty or missing is filled without waiting", (context) => {
     const file = path.join(base, "blank.txt");
     const longAgo = new Date(Date.now() - 60000);
-    const started = performance.now();
+    const waits = context.mock.method(Atomics, "wait");
     updateSharedFile(file, (bytes) => `${bytes}`);
     assert.equal(fs.readFileSync(file, "utf8"), "null");
     fs.writeFileSync(file, "");
     fs.utimesSync(file, longAgo, longAgo);
     updateSharedFile(file, (bytes) => `${bytes.length}`);
     assert.equal(fs.readFileSync(file, "utf8"), "0");
-    assert.ok(performance.now() - started < 1000);
+    assert.ok(waits.mock.callCount() < 20, String(waits.mock.callCount()));
 });
 
 test("concurrent processes never lose an update made under the lock", async () => {

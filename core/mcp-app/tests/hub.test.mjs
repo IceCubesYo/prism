@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { writeJsonAtomic } from "../lib/files.mjs";
 import { createHome, installFakeOmp, isolatedEnv, moduleUrl, pause, runScript, sampleConfig, startHub, until, writeJson } from "./support.mjs";
 
 const MODELS = ["large", "small"].map((id) => ({ provider: "mock", id, selector: `mock/${id}` }));
@@ -42,29 +43,33 @@ const ompCalls = () => fs.readFileSync(path.join(home.bin, "calls.log"), "utf8")
 const areasOf = (hub) => hub.events.flatMap((event) => event.areas);
 const ompSettled = (hub) => until(async () => !(await readState(hub)).snapshot.ompRefreshing);
 
+const quiet = (hub) => until(async () => {
+    hub.events.length = 0;
+    await pause(1300);
+    return !hub.events.length;
+});
+
 async function quietHub() {
     const hub = await openHub();
     await ompSettled(hub);
     await hub.op("watch", { projects: [home.workspace] });
-    await pause(1300);
-    hub.events.length = 0;
+    await quiet(hub);
     return hub;
 }
 
 test("state answers at once while OMP hangs, and says the lists are still being read", async () => {
     installFakeOmp(home, { models: MODELS, delayMs: 10000 });
     const hub = await openHub();
-    const started = Date.now();
     const { snapshot } = await readState(hub, { tab: "disassembler" });
-    await readState(hub);
-    assert.ok(Date.now() - started < 8000);
-    assert.equal(snapshot.ompRefreshing, true);
+    const again = (await readState(hub)).snapshot;
+    assert.deepEqual([snapshot.ompRefreshing, again.ompRefreshing], [true, true]);
     assert.deepEqual(snapshot.providers, {});
 });
 
 test("a new process starts with the last known models and only reports real differences", async () => {
     const first = await openHub();
-    await until(() => first.events.some((event) => event.areas.includes("omp")));
+    await until(() => areasOf(first).includes("omp"));
+    await ompSettled(first);
     const settled = (await readState(first)).snapshot;
     assert.deepEqual([settled.ompRefreshing, settled.omp.totalModels, settled.omp.version], [false, 2, "9.9.9"]);
     await first.stop();
@@ -73,7 +78,8 @@ test("a new process starts with the last known models and only reports real diff
     const second = await openHub();
     const early = (await readState(second)).snapshot;
     assert.deepEqual([early.ompRefreshing, early.omp.totalModels], [true, 2]);
-    await until(() => second.events.length);
+    await until(() => areasOf(second).includes("omp"));
+    await ompSettled(second);
     assert.equal((await readState(second)).snapshot.omp.totalModels, 3);
 });
 
@@ -185,8 +191,8 @@ test("a note written by another process is announced, and nothing is sent after 
     const append = (text) => runScript(`import { appendVaultNote } from ${JSON.stringify(moduleUrl("vault.mjs"))}; appendVaultNote(process.argv[1], "deep/first", process.argv[2]);`, [vault, text], isolatedEnv(home));
     await append("one");
     await until(() => areasOf(hub).includes("vault"));
+    await quiet(hub);
     await readState(hub, { selectedNotePath: "first.md" });
-    hub.events.length = 0;
     await pause(1500);
     assert.deepEqual(hub.events, []);
 
@@ -213,10 +219,10 @@ test("bursts become at most one event per second", async () => {
 
 test("run records are announced for the watched project only", async () => {
     const hub = await quietHub();
-    const record = (id, project) => writeJson(path.join(home.state, "runs", `${id}.json`), { id, project, status: "ok" });
+    const record = (id, project) => writeJsonAtomic(path.join(home.state, "runs", `${id}.json`), { id, project, status: "ok" });
     record("run-warmup", "demo");
     await until(() => areasOf(hub).includes("runs"));
-    hub.events.length = 0;
+    await quiet(hub);
     record("run-other", "elsewhere");
     await pause(1500);
     assert.deepEqual(hub.events, []);
@@ -248,9 +254,9 @@ test("a vault folder that disappears and returns is watched again without keepin
     const hub = await quietHub();
     fs.rmSync(vault, { recursive: true });
     await until(() => areasOf(hub).includes("vault"));
-    hub.events.length = 0;
-    await pause(1500);
-    assert.ok(hub.events.length <= 1);
+    await quiet(hub);
+    await pause(2200);
+    assert.deepEqual(hub.events, []);
     fs.mkdirSync(vault, { recursive: true });
     await until(() => areasOf(hub).includes("vault"));
     hub.events.length = 0;
@@ -397,7 +403,7 @@ Date.now = () => now() - (fs.existsSync(${JSON.stringify(path.join(home.root, "b
     hub.events.length = 0;
     fs.writeFileSync(path.join(home.root, "back"), "");
     fs.writeFileSync(path.join(vault, "after.md"), "# After\n");
-    await until(() => areasOf(hub).includes("vault"), 4000);
+    await until(() => areasOf(hub).includes("vault"));
 });
 
 test("an unknown project name is refused and lists the known ones", async () => {

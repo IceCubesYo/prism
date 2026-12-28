@@ -235,6 +235,17 @@ test("a new ignored file keeps the copy, new files in an ignored folder do not",
     assertNoLeftovers(assert, repo, home.state);
 });
 
+test("a change of the same length right after the copy was made is not missed", async () => {
+    const copy = await createWorktree({ runId, cwd: repo });
+    const file = path.join(copy.dir, "edited.txt");
+    const swapped = fs.readFileSync(file, "utf8").toUpperCase();
+    assert.notEqual(swapped, fs.readFileSync(file, "utf8"));
+    fs.writeFileSync(file, swapped);
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    const summary = await finishWorktree(runId);
+    assert.deepEqual([summary.state, summary.files], ["ready", 1]);
+});
+
 test("a busy folder deep inside the copy delays nothing and is removed later", { skip: process.platform !== "win32", timeout: 60000 }, async () => {
     const copy = await createWorktree({ runId, cwd: repo });
     const busy = path.join(copy.dir, "one", "two", "three", "four", "five");

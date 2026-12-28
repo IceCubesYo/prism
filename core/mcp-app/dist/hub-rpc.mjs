@@ -33670,9 +33670,14 @@ function worktreeSummary(record2) {
 function without(paths) {
   return ["--", ".", ...paths.map((name) => `:(exclude,literal)${name}`)];
 }
+function copyIndex(from, to) {
+  const writtenAt = Math.floor(fs12.statSync(from).mtimeMs / 1e3);
+  fs12.copyFileSync(from, to);
+  fs12.utimesSync(to, writtenAt, writtenAt);
+}
 async function snapshotTree(cwd, sourceIndex, temporaryIndex, { env: location = {}, excluded = [] } = {}) {
   if (fs12.existsSync(sourceIndex))
-    fs12.copyFileSync(sourceIndex, temporaryIndex);
+    copyIndex(sourceIndex, temporaryIndex);
   const env = { ...location, GIT_INDEX_FILE: temporaryIndex };
   try {
     await git(cwd, ["add", "-A", ...without(excluded)], { env });

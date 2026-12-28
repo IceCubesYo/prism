@@ -1487,9 +1487,14 @@ async function locateRepository(cwd) {
 function without(paths) {
   return ["--", ".", ...paths.map((name) => `:(exclude,literal)${name}`)];
 }
+function copyIndex(from, to) {
+  const writtenAt = Math.floor(fs7.statSync(from).mtimeMs / 1e3);
+  fs7.copyFileSync(from, to);
+  fs7.utimesSync(to, writtenAt, writtenAt);
+}
 async function snapshotTree(cwd, sourceIndex, temporaryIndex, { env: location = {}, excluded = [] } = {}) {
   if (fs7.existsSync(sourceIndex))
-    fs7.copyFileSync(sourceIndex, temporaryIndex);
+    copyIndex(sourceIndex, temporaryIndex);
   const env = { ...location, GIT_INDEX_FILE: temporaryIndex };
   try {
     await git(cwd, ["add", "-A", ...without(excluded)], { env });

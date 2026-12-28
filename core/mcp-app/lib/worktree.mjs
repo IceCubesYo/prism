@@ -105,9 +105,16 @@ function without(paths) {
     return ["--", ".", ...paths.map((name) => `:(exclude,literal)${name}`)];
 }
 
+/** Git compares the content of files changed in the second the index was written, so the copy must not look newer than the index. */
+function copyIndex(from, to) {
+    const writtenAt = Math.floor(fs.statSync(from).mtimeMs / 1000);
+    fs.copyFileSync(from, to);
+    fs.utimesSync(to, writtenAt, writtenAt);
+}
+
 async function snapshotTree(cwd, sourceIndex, temporaryIndex, { env: location = {}, excluded = [] } = {}) {
     if (fs.existsSync(sourceIndex))
-        fs.copyFileSync(sourceIndex, temporaryIndex);
+        copyIndex(sourceIndex, temporaryIndex);
 
     const env = { ...location, GIT_INDEX_FILE: temporaryIndex };
     try {

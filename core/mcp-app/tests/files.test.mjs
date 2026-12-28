@@ -116,9 +116,9 @@ test("a file Windows is just replacing is not taken for missing", { skip: proces
     const leftover = path.join(base, "gone.json.1.abcd.tmp");
     fs.writeFileSync(leftover, "{}");
     fs.utimesSync(leftover, longAgo, longAgo);
-    const started = performance.now();
+    const looks = context.mock.method(fs, "readdirSync", list);
     assert.equal(readJsonState(path.join(base, "gone.json")).state, "missing");
-    assert.ok(performance.now() - started < 100);
+    assert.equal(looks.mock.callCount(), 1);
     fs.rmSync(leftover);
 });
 

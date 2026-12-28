@@ -398,6 +398,7 @@ Date.now = () => now() - (fs.existsSync(${JSON.stringify(path.join(home.root, "b
     const hub = await openHub({ nodeArgs: ["--import", new URL(`file:///${shift.replace(/\\/g, "/").replace(/^\//, "")}`).href] });
     await ompSettled(hub);
     await hub.op("watch", { projects: [home.workspace] });
+    await quiet(hub);
     fs.writeFileSync(path.join(vault, "before.md"), "# Before\n");
     await until(() => areasOf(hub).includes("vault"));
     hub.events.length = 0;

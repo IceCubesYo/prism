@@ -88,6 +88,18 @@ test("old settings are upgraded once and keep their routes", () => {
     assert.equal(fs.readFileSync(configFile, "utf8"), saved);
 });
 
+test("the upgrade removes the old IDA server from OMP only when Prism had added it", () => {
+    const file = path.join(home.agent, "mcp.json");
+    const { categories } = sampleConfig(home);
+    const servers = { "ida-pro-mcp": { command: "ida" }, mine: { command: "mine" } };
+    for (const [mcps, left] of [[{ "ida-pro-mcp": { id: "ida-pro-mcp", command: "ida" } }, ["mine"]], [{}, ["ida-pro-mcp", "mine"]]]) {
+        writeJson(file, { mcpServers: servers });
+        writeJson(configFile, { categories, mcps });
+        store.loadConfig();
+        assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(file, "utf8")).mcpServers), left);
+    }
+});
+
 test("processes that change the settings at the same time keep every change", async () => {
     writeJson(configFile, sampleConfig(home));
     const script = `import { updateConfig } from ${JSON.stringify(moduleUrl("store.mjs"))};

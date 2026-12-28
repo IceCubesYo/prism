@@ -34,6 +34,7 @@ All notable changes to **Prism** are documented here.
 - **Cut documents**: Saving a long Vault document no longer drops its end, and unsaved text can no longer end up in another document.
 - **Lost prompts and messages**: A prompt stays in the launch dialog when you close it or the agent cannot start, and a message stays in its box until the agent has it.
 - **Lost settings**: A typo in `config.json` no longer resets your routes and notes.
+- **Files another program is saving**: When Prism updates a Vault document, OMP's `mcp.json` or your `AGENTS.md` while another program saves it, Prism now waits and keeps what was saved. Before, it could replace the file with only its own part.
 - **MCP servers and OMP**: Adding, changing, switching or deleting a server in Prism now changes it in OMP right away. A server you had set up in OMP yourself is switched off there, but never deleted, and keeps every setting you did not change in Prism.
 - **MCP servers disappearing**: Assigning a server to one route no longer hides the other servers from its agent.
 - **Routes without a model**: Background agents now use OMP's default model there, like OMP's own subagents, instead of refusing to start.

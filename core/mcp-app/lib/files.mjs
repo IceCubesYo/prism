@@ -9,6 +9,7 @@ const UNSIGNED_LOCK_MS = 1000;
 const WATCHED_MS = 2000;
 const FOREIGN_LOCK_MS = 60 * 1000;
 const LONGEST_HOLD_MS = 10 * 60 * 1000;
+const SETTLE_MS = 2000;
 const heldLocks = new Set();
 const unreleasedTokens = new Set();
 
@@ -50,31 +51,79 @@ export function readText(file) {
     }
 }
 
-function readWhenFree(file) {
-    for (let attempt = 0; ; attempt++) {
-        try {
-            return fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
-        } catch (error) {
-            if (!BUSY_CODES.has(error.code) || attempt >= 10)
-                throw error;
+function readNow(file) {
+    try {
+        return fs.readFileSync(file);
+    } catch (error) {
+        if (error.code === "ENOENT")
+            return null;
 
-            pause(15);
-        }
+        throw error;
     }
 }
 
-export function readJsonState(file) {
-    let text = "";
-    try {
-        text = readWhenFree(file);
-    } catch (error) {
-        return error.code === "ENOENT" ? { state: "missing", value: null, error: "" } : { state: "unreadable", value: null, error: error.message };
-    }
+/** While Windows replaces a file it can be gone for some 15 ms, with the new one still beside it under its temporary name. */
+function isBeingReplaced(file) {
+    if (process.platform !== "win32")
+        return false;
 
+    const folder = path.dirname(file);
+    const name = path.basename(file).toLowerCase();
+    const isFresh = (entry) => Math.abs(Date.now() - (fs.statSync(path.join(folder, entry), { throwIfNoEntry: false })?.mtimeMs ?? Date.now())) < SETTLE_MS;
+    try {
+        return fs.readdirSync(folder).some((entry) => entry.toLowerCase() === name || (entry.endsWith(".tmp") && entry.toLowerCase().startsWith(`${name}.`) && isFresh(entry)));
+    } catch {
+        return false;
+    }
+}
+
+function readBytes(file) {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            const bytes = readNow(file);
+            if (bytes || attempt >= 10 || !isBeingReplaced(file))
+                return bytes;
+        } catch (error) {
+            if (!BUSY_CODES.has(error.code) || attempt >= 10)
+                throw error;
+        }
+
+        pause(15);
+    }
+}
+
+const decode = (bytes) => bytes.toString("utf8").replace(/^\uFEFF/, "");
+
+export function parseJsonState(bytes) {
+    if (!bytes)
+        return { state: "missing", value: null, error: "" };
+
+    const text = decode(bytes);
     try {
         return { state: "ok", value: JSON.parse(text), error: "" };
     } catch (error) {
         return { state: "unreadable", value: null, error: text.trim() ? error.message : "The file is empty" };
+    }
+}
+
+export function readJsonState(file) {
+    try {
+        return parseJsonState(readBytes(file));
+    } catch (error) {
+        return { state: "unreadable", value: null, error: error.message };
+    }
+}
+
+/** The bytes of a file other programs save too, or null when there is none. Many empty a file before they write it, so one emptied a moment ago is read again. */
+export function readSettled(file) {
+    const deadline = performance.now() + SETTLE_MS;
+    for (;;) {
+        const bytes = readBytes(file);
+        const wasJustEmptied = bytes?.length === 0 && Math.abs(Date.now() - (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Date.now())) < SETTLE_MS;
+        if (!wasJustEmptied || performance.now() > deadline)
+            return bytes;
+
+        pause(15);
     }
 }
 
@@ -127,19 +176,62 @@ function writeAndClose(handle, text, sync) {
     }
 }
 
-export function writeFileAtomic(file, text, { mode, sync = false, followLink = false } = {}) {
+function holds(file, bytes) {
+    const current = readNow(file);
+    return bytes ? current?.equals(bytes) === true : current === null;
+}
+
+/** Returns false, and leaves the file alone, when it no longer holds the bytes in `replaces`. */
+export function writeFileAtomic(file, text, { mode, sync = false, followLink = false, replaces } = {}) {
     const target = path.resolve(followLink ? linkTarget(file) : file);
     makeFolder(path.dirname(target));
     const temporary = `${target}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
     const permissions = mode ?? fs.statSync(target, { throwIfNoEntry: false })?.mode ?? 0o666;
     const handle = fs.openSync(temporary, "w", (permissions & 0o777) | 0o200);
+    let isCurrent = true;
     try {
         writeAndClose(handle, text, sync);
-        renameWhenFree(temporary, target);
+        whenFree(() => {
+            isCurrent = replaces === undefined || holds(target, replaces);
+            if (isCurrent)
+                fs.renameSync(temporary, target);
+        });
     } catch (error) {
         fs.rmSync(temporary, { force: true });
         throw error;
     }
+
+    if (!isCurrent)
+        fs.rmSync(temporary, { force: true });
+
+    return isCurrent;
+}
+
+function readForUpdate(file) {
+    try {
+        return readSettled(file);
+    } catch (error) {
+        throw new Error(`${path.basename(file)} could not be read, so Prism left it alone. (${error.message})`);
+    }
+}
+
+/** Change a file other programs save too, and return whether it was written. `change` gets its bytes, or null when there is none, and returns the new content, or undefined to leave the file alone. It runs again when the file changed meanwhile. With `copyLabel` the replaced bytes stay in the backups. */
+export function updateSharedFile(file, change, { copyLabel, newMode, ...options } = {}) {
+    for (let attempt = 0; attempt < 20; attempt++) {
+        const bytes = readForUpdate(file);
+        const content = change(bytes);
+        if (content === undefined)
+            return false;
+
+        const copy = copyLabel ? keepCopy(file, copyLabel, bytes) : "";
+        if (writeFileAtomic(file, content, { ...options, mode: bytes ? undefined : newMode, replaces: bytes }))
+            return true;
+
+        if (copy)
+            fs.rmSync(copy, { force: true });
+    }
+
+    throw new Error(`${path.basename(file)} keeps changing, so Prism left it alone. Try again in a moment.`);
 }
 
 export function writeJsonAtomic(file, value, options) {
@@ -147,21 +239,22 @@ export function writeJsonAtomic(file, value, options) {
 }
 
 export function writeTextIfChanged(file, text, options) {
-    if (fs.existsSync(file) && readWhenFree(file) === text)
+    const bytes = readBytes(file);
+    if (bytes && decode(bytes) === text)
         return false;
 
     writeFileAtomic(file, text, options);
     return true;
 }
 
-export function keepCopy(file, label) {
-    if (!fs.existsSync(file))
+export function keepCopy(file, label, bytes = readBytes(file)) {
+    if (!bytes)
         return "";
 
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const copy = path.join(stateDir(), "backups", `${path.basename(file)}.${label}.${stamp}`);
     fs.mkdirSync(path.dirname(copy), { recursive: true });
-    fs.copyFileSync(file, copy);
+    fs.writeFileSync(copy, bytes, { mode: (fs.statSync(file, { throwIfNoEntry: false })?.mode ?? 0o600) & 0o777 });
     return copy;
 }
 

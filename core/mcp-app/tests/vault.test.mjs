@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
-import { createHome, isolatedEnv, moduleUrl, runScript } from "./support.mjs";
+import { createHome, isolatedEnv, moduleUrl, runScript, saveSlowly } from "./support.mjs";
 
 let home;
 let vault;
@@ -62,6 +62,30 @@ for (let index = 0; index < 12; index++) {
     const missing = names.flatMap((name) => Array.from({ length: 12 }, (_, index) => `- ${name}${index}\n`)).filter((line) => !text.includes(line));
     assert.deepEqual(missing, []);
     assert.ok(text.includes(`count: ${"x".repeat(48)}\n`));
+});
+
+test("an append keeps what another program is saving at that moment", async () => {
+    fs.writeFileSync(noteFile("log.md"), "old\n");
+    const { saved } = await saveSlowly(noteFile("log.md"), "# Log\n\nsaved elsewhere\n");
+    const { created } = vault.appendVaultNote(root, "log", "- mine");
+    await saved;
+    assert.deepEqual([created, fs.readFileSync(noteFile("log.md"), "utf8")], [false, "# Log\n\nsaved elsewhere\n- mine\n"]);
+});
+
+test("a save never replaces what another program saved a moment earlier", (context) => {
+    const realSync = fs.fsyncSync;
+    const saveBefore = (name, text) => context.mock.method(fs, "fsyncSync", (handle) => {
+        fs.writeFileSync(noteFile(name), text);
+        realSync(handle);
+    }, { times: 1 });
+    fs.writeFileSync(noteFile("plan.md"), "first");
+    const { version } = vault.readVaultNote(root, "plan", { full: true });
+    saveBefore("plan.md", "theirs");
+    assert.throws(() => vault.writeVaultNote(root, "plan", "mine", { baseVersion: version }), (error) => error.data.conflict);
+    saveBefore("new.md", "theirs too");
+    assert.throws(() => vault.writeVaultNote(root, "new", "mine", { overwrite: false }), /already exists/);
+    assert.deepEqual(["plan.md", "new.md"].map((name) => fs.readFileSync(noteFile(name), "utf8")), ["theirs", "theirs too"]);
+    assert.deepEqual(fs.readdirSync(root).sort(), ["new.md", "plan.md"]);
 });
 
 test("the reading view stops at 5000 lines or 400 KB and says so", () => {

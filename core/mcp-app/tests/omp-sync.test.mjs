@@ -5,13 +5,15 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { updateOmpMcpFile } from "../lib/omp-servers.mjs";
 import { ompSyncStatus, syncPrismToOmp } from "../lib/omp-sync.mjs";
+import { saveSlowly } from "./support.mjs";
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const rules = fs.readFileSync(path.join(pluginRoot, "core", "rules", "AGENTS.md"), "utf8").replace(/\r\n/g, "\n").trim();
 const block = `<!-- prism:start -->\n${rules}\n<!-- prism:end -->`;
 const lastLine = "- **Global rules & preferences** belong in the **Notes** tab of Prism, not in a single project's Vault.";
-const variables = ["AI_ORCHESTRATOR_HOME", "PI_CODING_AGENT_DIR"];
+const variables = ["AI_ORCHESTRATOR_HOME", "PI_CODING_AGENT_DIR", "AI_ORCHESTRATOR_OMP_MCP_CONFIG"];
 let previous = {};
 let base = "";
 
@@ -20,6 +22,7 @@ beforeEach(() => {
     base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "prism-sync-")));
     process.env.AI_ORCHESTRATOR_HOME = path.join(base, "state");
     process.env.PI_CODING_AGENT_DIR = path.join(base, "agent");
+    delete process.env.AI_ORCHESTRATOR_OMP_MCP_CONFIG;
 });
 
 afterEach(() => {
@@ -93,6 +96,24 @@ test("an unreadable mcp.json is left alone and reported", () => {
         assert.equal(read("mcp.json"), broken);
         assert.deepEqual(problems.map((problem) => problem.target), ["mcp.json"]);
     }
+});
+
+test("what another program is saving at that moment survives in mcp.json and AGENTS.md", async () => {
+    const doc = { $schema: "s", mcpServers: { mine: { command: "mine" } }, disabledServers: ["other"] };
+    const saveDuring = async (name, text, action) => {
+        put(name, "{}");
+        const { saved } = await saveSlowly(at(name), text);
+        action();
+        await saved;
+        return read(name);
+    };
+    const synced = JSON.parse(await saveDuring("mcp.json", JSON.stringify(doc), () => assert.deepEqual(sync().problems, [])));
+    assert.deepEqual([synced.$schema, synced.mcpServers.mine, Boolean(synced.mcpServers.prism), synced.disabledServers], ["s", { command: "mine" }, true, ["other"]]);
+    const added = JSON.parse(await saveDuring("mcp.json", JSON.stringify(doc), () => updateOmpMcpFile(({ mcpServers }) => {
+        mcpServers.added = { command: "added" };
+    })));
+    assert.deepEqual(added, { ...doc, mcpServers: { ...doc.mcpServers, added: { command: "added" } } });
+    assert.equal(await saveDuring("AGENTS.md", "# My rules\n", () => assert.deepEqual(sync().problems, [])), `# My rules\n\n${block}\n`);
 });
 
 test("the user's rules survive byte for byte around Prism's block", () => {

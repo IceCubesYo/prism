@@ -240,14 +240,17 @@ test("a busy folder deep inside the copy delays nothing and is removed later", {
     const busy = path.join(copy.dir, "one", "two", "three", "four", "five");
     put(path.join(busy, "file.txt"), "work\n");
     const holder = spawn(process.execPath, ["-e", "console.log('here'); setInterval(() => {}, 1000)"], { cwd: busy, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
-    await once(holder.stdout, "data");
-    const startedAt = Date.now();
-    const summary = await finishWorktree(runId);
-    assert.ok(Date.now() - startedAt < 8000, `took ${Date.now() - startedAt} ms`);
-    assert.deepEqual([summary.state, summary.files, readWorktree(runId).leftover], ["ready", 1, true]);
     const closed = once(holder, "close");
-    holder.kill();
-    await closed;
+    try {
+        await once(holder.stdout, "data");
+        const startedAt = Date.now();
+        const summary = await finishWorktree(runId);
+        assert.ok(Date.now() - startedAt < 8000, `took ${Date.now() - startedAt} ms`);
+        assert.deepEqual([summary.state, summary.files, readWorktree(runId).leftover], ["ready", 1, true]);
+    } finally {
+        holder.kill();
+        await closed;
+    }
     await sweepWorktrees();
     assert.equal(readWorktree(runId).leftover, false);
     assertNoLeftovers(assert, repo, home.state);

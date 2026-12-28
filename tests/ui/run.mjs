@@ -272,7 +272,7 @@ export function prepare(seed) {
 }
 
 export function isolatedEnv(place, extra) {
-    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(TERN_|OMP_|PI_|PRISM_|AI_ORCHESTRATOR_|STENCIL_)|_API_KEY$/i.test(name)));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(TERN_|OMP_|AGY_|PI_|PRISM_|AI_ORCHESTRATOR_|STENCIL_)|_API_KEY$/i.test(name)));
     return {
         ...env,
         USERPROFILE: place.home,
@@ -283,6 +283,7 @@ export function isolatedEnv(place, extra) {
         TMP: path.join(place.root, "temp"),
         TMPDIR: path.join(place.root, "temp"),
         AI_ORCHESTRATOR_HOME: place.state,
+        AGY_BIN: path.join(place.root, "no-agy"),
         STENCIL_LOG_DIR: path.join(place.root, "logs"),
         STENCIL_LOG: "warn,stencil=info,tern::plugin=debug",
         ...Object.fromEntries(Object.entries(extra).map(([name, value]) => [name, value.replaceAll("{root}", place.root)])),

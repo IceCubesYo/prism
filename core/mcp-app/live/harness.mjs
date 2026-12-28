@@ -231,6 +231,7 @@ function isolatedEnvironment(directories, extra) {
         PI_CODING_AGENT_DIR: directories.agentDir,
         AI_ORCHESTRATOR_HOME: directories.prism,
         OMP_DAEMON_IDLE_GRACE_MS: "1",
+        AGY_BIN: path.join(directories.home, "no-agy"),
         ...extra,
     };
 }

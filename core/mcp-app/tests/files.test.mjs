@@ -5,9 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { hashText, readJson, readJsonState, withLock, writeFileAtomic, writeTextIfChanged } from "../lib/files.mjs";
+import { hashText, readJson, readJsonState, updateSharedFile, withLock, writeFileAtomic, writeTextIfChanged } from "../lib/files.mjs";
+import { saveSlowly } from "./support.mjs";
 
 const library = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "lib", "files.mjs")).href;
+const DAY_IN_SECONDS = 24 * 60 * 60;
+const realUptime = os.uptime;
 let base = "";
 let previousState = "";
 
@@ -15,9 +18,11 @@ before(() => {
     base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "prism-files-")));
     previousState = process.env.AI_ORCHESTRATOR_HOME || "";
     process.env.AI_ORCHESTRATOR_HOME = path.join(base, "state");
+    os.uptime = () => DAY_IN_SECONDS;
 });
 
 after(() => {
+    os.uptime = realUptime;
     if (previousState)
         process.env.AI_ORCHESTRATOR_HOME = previousState;
     else
@@ -55,6 +60,79 @@ test("unchanged text is not rewritten", () => {
     assert.equal(writeTextIfChanged(file, "one"), true);
     assert.equal(writeTextIfChanged(file, "one"), false);
     assert.equal(writeTextIfChanged(file, "two"), true);
+});
+
+test("a file another program saves is never taken for empty, and a save in between is kept", async () => {
+    const file = path.join(base, "saving.txt");
+    const read = () => fs.readFileSync(file, "utf8");
+    fs.writeFileSync(file, "old");
+    const { saved } = await saveSlowly(file, "theirs");
+    updateSharedFile(file, (bytes) => `${bytes} + mine`);
+    await saved;
+    assert.equal(read(), "theirs + mine");
+
+    const seen = [];
+    updateSharedFile(file, (bytes) => {
+        seen.push(String(bytes));
+        if (seen.length === 1)
+            fs.writeFileSync(file, "saved meanwhile");
+
+        return `${bytes} + mine`;
+    });
+    assert.deepEqual([seen, read()], [["theirs + mine", "saved meanwhile"], "saved meanwhile + mine"]);
+
+    const copies = () => fs.readdirSync(path.join(base, "state", "backups")).map((name) => fs.readFileSync(path.join(base, "state", "backups", name), "utf8"));
+    let looks = 0;
+    updateSharedFile(file, (bytes) => {
+        if (++looks === 1)
+            fs.writeFileSync(file, "newest");
+
+        return `${bytes} + mine`;
+    }, { copyLabel: "test" });
+    assert.deepEqual([read(), copies()], ["newest + mine", ["newest"]]);
+
+    let saves = 0;
+    assert.throws(() => updateSharedFile(file, () => {
+        fs.writeFileSync(file, `save ${++saves}`);
+        return "mine";
+    }), /saving\.txt keeps changing, so Prism left it alone/);
+    assert.equal(read(), `save ${saves}`);
+    assert.deepEqual(fs.readdirSync(base).filter((name) => name.endsWith(".tmp")), []);
+});
+
+test("a file Windows is just replacing is not taken for missing", { skip: process.platform !== "win32" }, (context) => {
+    const file = path.join(base, "replaced.json");
+    const temporary = `${file}.1.abcd.tmp`;
+    fs.writeFileSync(temporary, '{"a": 1}');
+    const list = fs.readdirSync;
+    context.mock.method(fs, "readdirSync", (folder) => {
+        const names = list(folder);
+        fs.renameSync(temporary, file);
+        return names;
+    }, { times: 1 });
+    assert.deepEqual(readJsonState(file), { state: "ok", value: { a: 1 }, error: "" });
+
+    const longAgo = new Date(Date.now() - 60000);
+    const leftover = path.join(base, "gone.json.1.abcd.tmp");
+    fs.writeFileSync(leftover, "{}");
+    fs.utimesSync(leftover, longAgo, longAgo);
+    const started = performance.now();
+    assert.equal(readJsonState(path.join(base, "gone.json")).state, "missing");
+    assert.ok(performance.now() - started < 100);
+    fs.rmSync(leftover);
+});
+
+test("a file that really is empty or missing is filled without waiting", () => {
+    const file = path.join(base, "blank.txt");
+    const longAgo = new Date(Date.now() - 60000);
+    const started = performance.now();
+    updateSharedFile(file, (bytes) => `${bytes}`);
+    assert.equal(fs.readFileSync(file, "utf8"), "null");
+    fs.writeFileSync(file, "");
+    fs.utimesSync(file, longAgo, longAgo);
+    updateSharedFile(file, (bytes) => `${bytes.length}`);
+    assert.equal(fs.readFileSync(file, "utf8"), "0");
+    assert.ok(performance.now() - started < 1000);
 });
 
 test("concurrent processes never lose an update made under the lock", async () => {
@@ -100,6 +178,17 @@ test("a live owner keeps its lock however long it works, up to ten minutes", () 
     plantLock(file, `${process.ppid}:alive:${os.hostname()}`, 11 * 60000);
     isRefused({ timeoutMs: 500 });
     assert.equal(withLock(file, () => "ran"), "ran");
+});
+
+test("a lock from before a restart is taken over although its process number is in use again", () => {
+    const file = path.join(base, "restarted.json");
+    os.uptime = () => 45;
+    try {
+        plantLock(file, `${process.ppid}:alive:${os.hostname()}`, 60000);
+        assert.equal(withLock(file, () => "ran"), "ran");
+    } finally {
+        os.uptime = () => DAY_IN_SECONDS;
+    }
 });
 
 test("a lock from another computer is only taken over when it is old", () => {

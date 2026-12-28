@@ -54,12 +54,15 @@ test("Clear counts a run whose copy is still in use as kept and says why", { ski
     put(path.join(home.state, "runs", `${id}.json`), JSON.stringify({ id, status: "ok", project: "shop", cwd: repo, category: "coding", startedAt: now, updatedAt: now, endedAt: now, steps: [] }));
     put(path.join(home.state, "runs", `${id}.worktree.json`), JSON.stringify({ runId: id, state: "unchanged", repo, dir: path.dirname(folder), gitDir: "x", ref: `refs/prism/${id}`, changed: [], kept: [], leftover: true, additions: 0, deletions: 0, message: "" }));
     const holder = spawn(process.execPath, ["-e", "console.log(1); setInterval(() => {}, 1000)"], { cwd: folder, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
-    await once(holder.stdout, "data");
-    const held = await call({ tool: "ai_hub_clear_runs", args: { project: repo } });
-    assert.match(held.text, /^Cleared 0 run\(s\).*Kept 1 run because a program still uses the isolated copy \(.*run-held\)/);
     const closed = once(holder, "close");
-    holder.kill();
-    await closed;
+    try {
+        await once(holder.stdout, "data");
+        const held = await call({ tool: "ai_hub_clear_runs", args: { project: repo } });
+        assert.match(held.text, /^Cleared 0 run\(s\).*Kept 1 run because a program still uses the isolated copy \(.*run-held\)/);
+    } finally {
+        holder.kill();
+        await closed;
+    }
     const cleared = await call({ tool: "ai_hub_clear_runs", args: { project: repo } });
     assert.match(cleared.text, /^Cleared 1 run/);
     assert.ok(!cleared.text.includes("Kept"));

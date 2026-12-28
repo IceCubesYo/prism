@@ -9,6 +9,7 @@ var UNSIGNED_LOCK_MS = 1e3;
 var WATCHED_MS = 2e3;
 var FOREIGN_LOCK_MS = 60 * 1e3;
 var LONGEST_HOLD_MS = 10 * 60 * 1e3;
+var SETTLE_MS = 2e3;
 var heldLocks = /* @__PURE__ */ new Set();
 var unreleasedTokens = /* @__PURE__ */ new Set();
 function stateDir() {
@@ -41,28 +42,66 @@ function readText(file) {
     return "";
   }
 }
-function readWhenFree(file) {
+function readNow(file) {
+  try {
+    return fs.readFileSync(file);
+  } catch (error) {
+    if (error.code === "ENOENT")
+      return null;
+    throw error;
+  }
+}
+function isBeingReplaced(file) {
+  if (process.platform !== "win32")
+    return false;
+  const folder = path.dirname(file);
+  const name = path.basename(file).toLowerCase();
+  const isFresh = (entry) => Math.abs(Date.now() - (fs.statSync(path.join(folder, entry), { throwIfNoEntry: false })?.mtimeMs ?? Date.now())) < SETTLE_MS;
+  try {
+    return fs.readdirSync(folder).some((entry) => entry.toLowerCase() === name || entry.endsWith(".tmp") && entry.toLowerCase().startsWith(`${name}.`) && isFresh(entry));
+  } catch {
+    return false;
+  }
+}
+function readBytes(file) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+      const bytes = readNow(file);
+      if (bytes || attempt >= 10 || !isBeingReplaced(file))
+        return bytes;
     } catch (error) {
       if (!BUSY_CODES.has(error.code) || attempt >= 10)
         throw error;
-      pause(15);
     }
+    pause(15);
   }
 }
-function readJsonState(file) {
-  let text = "";
-  try {
-    text = readWhenFree(file);
-  } catch (error) {
-    return error.code === "ENOENT" ? { state: "missing", value: null, error: "" } : { state: "unreadable", value: null, error: error.message };
-  }
+var decode = (bytes) => bytes.toString("utf8").replace(/^\uFEFF/, "");
+function parseJsonState(bytes) {
+  if (!bytes)
+    return { state: "missing", value: null, error: "" };
+  const text = decode(bytes);
   try {
     return { state: "ok", value: JSON.parse(text), error: "" };
   } catch (error) {
     return { state: "unreadable", value: null, error: text.trim() ? error.message : "The file is empty" };
+  }
+}
+function readJsonState(file) {
+  try {
+    return parseJsonState(readBytes(file));
+  } catch (error) {
+    return { state: "unreadable", value: null, error: error.message };
+  }
+}
+function readSettled(file) {
+  const deadline = performance.now() + SETTLE_MS;
+  for (; ; ) {
+    const bytes = readBytes(file);
+    const wasJustEmptied = bytes?.length === 0 && Math.abs(Date.now() - (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Date.now())) < SETTLE_MS;
+    if (!wasJustEmptied || performance.now() > deadline)
+      return bytes;
+    pause(15);
   }
 }
 function readJson(file, fallback = null) {
@@ -105,37 +144,71 @@ function writeAndClose(handle, text, sync) {
     fs.closeSync(handle);
   }
 }
-function writeFileAtomic(file, text, { mode, sync = false, followLink = false } = {}) {
+function holds(file, bytes) {
+  const current = readNow(file);
+  return bytes ? current?.equals(bytes) === true : current === null;
+}
+function writeFileAtomic(file, text, { mode, sync = false, followLink = false, replaces } = {}) {
   const target = path.resolve(followLink ? linkTarget(file) : file);
   makeFolder(path.dirname(target));
   const temporary = `${target}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
   const permissions = mode ?? fs.statSync(target, { throwIfNoEntry: false })?.mode ?? 438;
   const handle = fs.openSync(temporary, "w", permissions & 511 | 128);
+  let isCurrent = true;
   try {
     writeAndClose(handle, text, sync);
-    renameWhenFree(temporary, target);
+    whenFree(() => {
+      isCurrent = replaces === void 0 || holds(target, replaces);
+      if (isCurrent)
+        fs.renameSync(temporary, target);
+    });
   } catch (error) {
     fs.rmSync(temporary, { force: true });
     throw error;
   }
+  if (!isCurrent)
+    fs.rmSync(temporary, { force: true });
+  return isCurrent;
+}
+function readForUpdate(file) {
+  try {
+    return readSettled(file);
+  } catch (error) {
+    throw new Error(`${path.basename(file)} could not be read, so Prism left it alone. (${error.message})`);
+  }
+}
+function updateSharedFile(file, change, { copyLabel, newMode, ...options } = {}) {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const bytes = readForUpdate(file);
+    const content = change(bytes);
+    if (content === void 0)
+      return false;
+    const copy = copyLabel ? keepCopy(file, copyLabel, bytes) : "";
+    if (writeFileAtomic(file, content, { ...options, mode: bytes ? void 0 : newMode, replaces: bytes }))
+      return true;
+    if (copy)
+      fs.rmSync(copy, { force: true });
+  }
+  throw new Error(`${path.basename(file)} keeps changing, so Prism left it alone. Try again in a moment.`);
 }
 function writeJsonAtomic(file, value, options) {
   writeFileAtomic(file, `${JSON.stringify(value, null, 2)}
 `, options);
 }
 function writeTextIfChanged(file, text, options) {
-  if (fs.existsSync(file) && readWhenFree(file) === text)
+  const bytes = readBytes(file);
+  if (bytes && decode(bytes) === text)
     return false;
   writeFileAtomic(file, text, options);
   return true;
 }
-function keepCopy(file, label) {
-  if (!fs.existsSync(file))
+function keepCopy(file, label, bytes = readBytes(file)) {
+  if (!bytes)
     return "";
   const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
   const copy = path.join(stateDir(), "backups", `${path.basename(file)}.${label}.${stamp}`);
   fs.mkdirSync(path.dirname(copy), { recursive: true });
-  fs.copyFileSync(file, copy);
+  fs.writeFileSync(copy, bytes, { mode: (fs.statSync(file, { throwIfNoEntry: false })?.mode ?? 384) & 511 });
   return copy;
 }
 function isProcessAlive(pid) {
@@ -236,9 +309,16 @@ import path2 from "node:path";
 
 // lib/json-style.mjs
 var isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+function parseUserJson(bytes) {
+  const result = parseJsonState(bytes);
+  return result.error === "The file is empty" ? parseJsonState(null) : result;
+}
 function readUserJson(file) {
-  const result = readJsonState(file);
-  return result.error === "The file is empty" ? { state: "missing", value: null, error: "" } : result;
+  try {
+    return parseUserJson(readSettled(file));
+  } catch (error) {
+    return { state: "unreadable", value: null, error: error.message };
+  }
 }
 
 // lib/omp-names.mjs
@@ -1995,6 +2075,7 @@ export {
   ompServerName,
   orderCandidates,
   ownsAgentFile,
+  parseJsonState,
   parseLimitReset,
   patchFile,
   pause,
@@ -2010,6 +2091,7 @@ export {
   readOmpServerNames,
   readOmpServers,
   readPrompt,
+  readSettled,
   readText,
   readWorktree,
   recordFile,
@@ -2039,6 +2121,7 @@ export {
   systemPromptFile,
   takeControls,
   thinkingLevel,
+  updateSharedFile,
   withLock,
   worktreeSummary,
   writeFileAtomic,

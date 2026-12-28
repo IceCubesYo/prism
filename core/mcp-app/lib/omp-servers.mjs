@@ -1,12 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { keepCopy, stateDir, withLock } from "./files.mjs";
-import { isRecord, readUserJson, rewriteUserJson } from "./json-style.mjs";
+import { stateDir, withLock } from "./files.mjs";
+import { isRecord, updateUserJson } from "./json-style.mjs";
 import { ENV_KEY_RE, MCP_ID_RE, SELF_IDS, galleryEntry, mcpEnvWithSecrets, mcpSecretKey, mcpSizeProblem, normalizeMcp, signature } from "./mcps.mjs";
 import { ompBrowserEnabled } from "./omp.mjs";
 import { mcpIdOf, ompMcpPath, ompServerName, readOmpServers } from "./omp-names.mjs";
 
+const FIRST_COPY = "before-prism";
 const SECRET_NAME = /(key|token|secret|passw|pwd|auth|credential|bearer)/i;
 const REMOTE_FIELDS = ["url", "serverUrl", "httpUrl"];
 const REMOTE_TYPES = new Set(["http", "sse"]);
@@ -142,18 +143,14 @@ export function isUsersServer(mcp, secrets) {
     return ownerOf(readOmpServers() ?? {}, mcp, secrets) === "user";
 }
 
-function keepFirstCopy(file) {
-    const label = "before-prism";
+function hasCopy(file, label) {
     const folder = path.join(stateDir(), "backups");
-    const kept = fs.existsSync(folder) && fs.readdirSync(folder).some((name) => name.startsWith(`${path.basename(file)}.${label}.`));
-    if (!kept)
-        keepCopy(file, label);
+    return fs.existsSync(folder) && fs.readdirSync(folder).some((name) => name.startsWith(`${path.basename(file)}.${label}.`));
 }
 
 export function updateOmpMcpFile(change) {
     const file = ompMcpPath();
-    withLock(file, () => {
-        const { state, value } = readUserJson(file);
+    withLock(file, () => updateUserJson(file, ({ state, value }) => {
         const doc = state === "missing" ? {} : value;
         if (!isRecord(doc) || !isRecord(serversOf(doc)))
             throw new Error(`Prism could not read the MCP list in ${file}, so it was left unchanged. Fix the JSON in that file and try again.`);
@@ -161,12 +158,8 @@ export function updateOmpMcpFile(change) {
         const before = { ...doc, mcpServers: serversOf(doc) };
         const next = structuredClone(before);
         change(next);
-        if (isDeepStrictEqual(next, before))
-            return;
-
-        keepFirstCopy(file);
-        rewriteUserJson(file, next, { sync: true, mode: fs.existsSync(file) ? undefined : 0o600 });
-    });
+        return isDeepStrictEqual(next, before) ? undefined : next;
+    }, { sync: true, newMode: 0o600, copyLabel: hasCopy(file, FIRST_COPY) ? "" : FIRST_COPY }));
 }
 
 function editArguments(own, spec, before) {
@@ -230,8 +223,9 @@ export function changeUsersServer(mcp, { next = mcp, secrets, enabled, secret: c
     if (isDeepStrictEqual(before, spec) && enabled === undefined && !secret)
         return "same";
 
-    let state = "unchanged";
+    let state = "";
     updateOmpMcpFile((doc) => {
+        state = "unchanged";
         const name = nameIn(doc, mcp);
         const entry = entryOf(doc, name);
         if (!isRecord(entry)) {
@@ -276,7 +270,7 @@ function writeOwnEntry(doc, mcp, spec, before = spec) {
 
 /** Write a server Prism defines to OMP. `previous` is `{ mcp, secrets }` before the change. An entry of the user is never touched. */
 export function putMcpInOmp(mcp, secrets, { previous, onlyExisting = false, enable = false } = {}) {
-    let state = "absent";
+    let state = "";
     updateOmpMcpFile((doc) => {
         const known = previous || { mcp, secrets };
         const owner = ownerOf(doc, known.mcp, known.secrets);
@@ -300,8 +294,9 @@ export function putMcpInOmp(mcp, secrets, { previous, onlyExisting = false, enab
 
 /** Remove the entry Prism made for a server. */
 export function takeMcpFromOmp(mcp, secrets) {
-    let state = "absent";
+    let state = "";
     updateOmpMcpFile((doc) => {
+        state = "absent";
         const name = nameIn(doc, mcp);
         const owner = name && ownerOf(doc, mcp, secrets);
         if (owner === "prism") {

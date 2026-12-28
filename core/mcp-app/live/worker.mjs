@@ -25,7 +25,7 @@ before(async () => {
 
     mock = await startMock(script);
     folders = createHome({ url: mock.url, agents: agentFiles, extension: path.join(pluginRoot, "core", "omp-extension", "prism.mjs") });
-    Object.assign(process.env, { USERPROFILE: folders.home, HOME: folders.home, APPDATA: folders.appData, LOCALAPPDATA: folders.localAppData, TEMP: folders.temp, TMP: folders.temp, PI_CODING_AGENT_DIR: folders.agentDir, AI_ORCHESTRATOR_HOME: folders.prism, OMP_BIN: omp, OMP_DAEMON_IDLE_GRACE_MS: "1" });
+    Object.assign(process.env, { USERPROFILE: folders.home, HOME: folders.home, APPDATA: folders.appData, LOCALAPPDATA: folders.localAppData, TEMP: folders.temp, TMP: folders.temp, PI_CODING_AGENT_DIR: folders.agentDir, AI_ORCHESTRATOR_HOME: folders.prism, OMP_BIN: omp, OMP_DAEMON_IDLE_GRACE_MS: "1", AGY_BIN: path.join(folders.home, "no-agy") });
     const route = (model) => ({ provider: "mock", profile: "omp", model });
     put(path.join(folders.prism, "config.json"), JSON.stringify({ version: 5.2, settings: { autoFallback: true }, vault: { projects: {} }, categories: { coding: { primary: route("a"), fallback: route("b"), effort: "balanced" }, reading: { primary: route("c"), fallback: null, effort: "fast" }, writing: { primary: null, fallback: null, effort: "deep" } }, mcps: {}, notes: [] }));
     repo = createRepository(path.join(folders.project, "shop"), { "cart.txt": "one\ntwo\n" });

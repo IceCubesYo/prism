@@ -7245,12 +7245,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs21, exportName) {
+    function addFormats(ajv, list, fs20, exportName) {
       var _a;
       var _b;
       (_a = (_b = ajv.opts.code).formats) !== null && _a !== void 0 ? _a : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs21[f]);
+        ajv.addFormat(f, fs20[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -14139,14 +14139,14 @@ var require_parser = __commonJS({
             case "scalar":
             case "single-quoted-scalar":
             case "double-quoted-scalar": {
-              const fs21 = this.flowScalar(this.type);
+              const fs20 = this.flowScalar(this.type);
               if (atNextItem || it.value) {
-                map.items.push({ start, key: fs21, sep: [] });
+                map.items.push({ start, key: fs20, sep: [] });
                 this.onKeyLine = true;
               } else if (it.sep) {
-                this.stack.push(fs21);
+                this.stack.push(fs20);
               } else {
-                Object.assign(it, { key: fs21, sep: [] });
+                Object.assign(it, { key: fs20, sep: [] });
                 this.onKeyLine = true;
               }
               return;
@@ -14274,13 +14274,13 @@ var require_parser = __commonJS({
             case "scalar":
             case "single-quoted-scalar":
             case "double-quoted-scalar": {
-              const fs21 = this.flowScalar(this.type);
+              const fs20 = this.flowScalar(this.type);
               if (!it || it.value)
-                fc.items.push({ start: [], key: fs21, sep: [] });
+                fc.items.push({ start: [], key: fs20, sep: [] });
               else if (it.sep)
-                this.stack.push(fs21);
+                this.stack.push(fs20);
               else
-                Object.assign(it, { key: fs21, sep: [] });
+                Object.assign(it, { key: fs20, sep: [] });
               return;
             }
             case "flow-map-end":
@@ -14589,7 +14589,7 @@ var require_dist2 = __commonJS({
 });
 
 // hub-rpc.mjs
-import fs20 from "node:fs";
+import fs19 from "node:fs";
 import os5 from "node:os";
 import path24 from "node:path";
 import readline from "node:readline";
@@ -28038,7 +28038,7 @@ var InMemoryTransport = class _InMemoryTransport {
 };
 
 // lib/store.mjs
-import fs11 from "node:fs";
+import fs10 from "node:fs";
 import path13 from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
 
@@ -28053,6 +28053,7 @@ var UNSIGNED_LOCK_MS = 1e3;
 var WATCHED_MS = 2e3;
 var FOREIGN_LOCK_MS = 60 * 1e3;
 var LONGEST_HOLD_MS = 10 * 60 * 1e3;
+var SETTLE_MS = 2e3;
 var heldLocks = /* @__PURE__ */ new Set();
 var unreleasedTokens = /* @__PURE__ */ new Set();
 function stateDir() {
@@ -28085,28 +28086,66 @@ function readText(file) {
     return "";
   }
 }
-function readWhenFree(file) {
+function readNow(file) {
+  try {
+    return fs.readFileSync(file);
+  } catch (error2) {
+    if (error2.code === "ENOENT")
+      return null;
+    throw error2;
+  }
+}
+function isBeingReplaced(file) {
+  if (process.platform !== "win32")
+    return false;
+  const folder = path.dirname(file);
+  const name = path.basename(file).toLowerCase();
+  const isFresh = (entry) => Math.abs(Date.now() - (fs.statSync(path.join(folder, entry), { throwIfNoEntry: false })?.mtimeMs ?? Date.now())) < SETTLE_MS;
+  try {
+    return fs.readdirSync(folder).some((entry) => entry.toLowerCase() === name || entry.endsWith(".tmp") && entry.toLowerCase().startsWith(`${name}.`) && isFresh(entry));
+  } catch {
+    return false;
+  }
+}
+function readBytes(file) {
   for (let attempt2 = 0; ; attempt2++) {
     try {
-      return fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+      const bytes = readNow(file);
+      if (bytes || attempt2 >= 10 || !isBeingReplaced(file))
+        return bytes;
     } catch (error2) {
       if (!BUSY_CODES.has(error2.code) || attempt2 >= 10)
         throw error2;
-      pause(15);
     }
+    pause(15);
   }
 }
-function readJsonState(file) {
-  let text2 = "";
-  try {
-    text2 = readWhenFree(file);
-  } catch (error2) {
-    return error2.code === "ENOENT" ? { state: "missing", value: null, error: "" } : { state: "unreadable", value: null, error: error2.message };
-  }
+var decode = (bytes) => bytes.toString("utf8").replace(/^\uFEFF/, "");
+function parseJsonState(bytes) {
+  if (!bytes)
+    return { state: "missing", value: null, error: "" };
+  const text2 = decode(bytes);
   try {
     return { state: "ok", value: JSON.parse(text2), error: "" };
   } catch (error2) {
     return { state: "unreadable", value: null, error: text2.trim() ? error2.message : "The file is empty" };
+  }
+}
+function readJsonState(file) {
+  try {
+    return parseJsonState(readBytes(file));
+  } catch (error2) {
+    return { state: "unreadable", value: null, error: error2.message };
+  }
+}
+function readSettled(file) {
+  const deadline = performance.now() + SETTLE_MS;
+  for (; ; ) {
+    const bytes = readBytes(file);
+    const wasJustEmptied = bytes?.length === 0 && Math.abs(Date.now() - (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Date.now())) < SETTLE_MS;
+    if (!wasJustEmptied || performance.now() > deadline)
+      return bytes;
+    pause(15);
   }
 }
 function readJson(file, fallback = null) {
@@ -28149,37 +28188,71 @@ function writeAndClose(handle2, text2, sync) {
     fs.closeSync(handle2);
   }
 }
-function writeFileAtomic(file, text2, { mode, sync = false, followLink = false } = {}) {
+function holds(file, bytes) {
+  const current = readNow(file);
+  return bytes ? current?.equals(bytes) === true : current === null;
+}
+function writeFileAtomic(file, text2, { mode, sync = false, followLink = false, replaces } = {}) {
   const target = path.resolve(followLink ? linkTarget(file) : file);
   makeFolder(path.dirname(target));
   const temporary = `${target}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
   const permissions = mode ?? fs.statSync(target, { throwIfNoEntry: false })?.mode ?? 438;
   const handle2 = fs.openSync(temporary, "w", permissions & 511 | 128);
+  let isCurrent = true;
   try {
     writeAndClose(handle2, text2, sync);
-    renameWhenFree(temporary, target);
+    whenFree(() => {
+      isCurrent = replaces === void 0 || holds(target, replaces);
+      if (isCurrent)
+        fs.renameSync(temporary, target);
+    });
   } catch (error2) {
     fs.rmSync(temporary, { force: true });
     throw error2;
   }
+  if (!isCurrent)
+    fs.rmSync(temporary, { force: true });
+  return isCurrent;
+}
+function readForUpdate(file) {
+  try {
+    return readSettled(file);
+  } catch (error2) {
+    throw new Error(`${path.basename(file)} could not be read, so Prism left it alone. (${error2.message})`);
+  }
+}
+function updateSharedFile(file, change, { copyLabel, newMode, ...options } = {}) {
+  for (let attempt2 = 0; attempt2 < 20; attempt2++) {
+    const bytes = readForUpdate(file);
+    const content = change(bytes);
+    if (content === void 0)
+      return false;
+    const copy = copyLabel ? keepCopy(file, copyLabel, bytes) : "";
+    if (writeFileAtomic(file, content, { ...options, mode: bytes ? void 0 : newMode, replaces: bytes }))
+      return true;
+    if (copy)
+      fs.rmSync(copy, { force: true });
+  }
+  throw new Error(`${path.basename(file)} keeps changing, so Prism left it alone. Try again in a moment.`);
 }
 function writeJsonAtomic(file, value, options) {
   writeFileAtomic(file, `${JSON.stringify(value, null, 2)}
 `, options);
 }
 function writeTextIfChanged(file, text2, options) {
-  if (fs.existsSync(file) && readWhenFree(file) === text2)
+  const bytes = readBytes(file);
+  if (bytes && decode(bytes) === text2)
     return false;
   writeFileAtomic(file, text2, options);
   return true;
 }
-function keepCopy(file, label) {
-  if (!fs.existsSync(file))
+function keepCopy(file, label, bytes = readBytes(file)) {
+  if (!bytes)
     return "";
   const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
   const copy = path.join(stateDir(), "backups", `${path.basename(file)}.${label}.${stamp}`);
   fs.mkdirSync(path.dirname(copy), { recursive: true });
-  fs.copyFileSync(file, copy);
+  fs.writeFileSync(copy, bytes, { mode: (fs.statSync(file, { throwIfNoEntry: false })?.mode ?? 384) & 511 });
   return copy;
 }
 function isProcessAlive(pid) {
@@ -30159,35 +30232,39 @@ function resolveMcpsForTask(config2, categoryId, promptText, providerId, explici
 var toAttachedMcps = (matches) => matches.map(({ id, name, transport, reason, preferredProvider, usageHint }) => ({ id, name, transport, reason, preferredProvider, usageHint }));
 
 // lib/omp-servers.mjs
-import fs10 from "node:fs";
+import fs9 from "node:fs";
 import path12 from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 
 // lib/json-style.mjs
-import fs8 from "node:fs";
 var isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
-function readRaw(file) {
-  try {
-    return fs8.readFileSync(file, "utf8");
-  } catch {
-    return "";
-  }
+function parseUserJson(bytes) {
+  const result2 = parseJsonState(bytes);
+  return result2.error === "The file is empty" ? parseJsonState(null) : result2;
 }
 function readUserJson(file) {
-  const result2 = readJsonState(file);
-  return result2.error === "The file is empty" ? { state: "missing", value: null, error: "" } : result2;
+  try {
+    return parseUserJson(readSettled(file));
+  } catch (error2) {
+    return { state: "unreadable", value: null, error: error2.message };
+  }
 }
-function rewriteUserJson(file, value, options) {
-  const raw = readRaw(file);
+function inStyleOf(raw, value) {
   const isOneLine = raw.trim() && !raw.trim().includes("\n");
   const indent = /\n([ \t]+)"/.exec(raw)?.[1] || (isOneLine ? 0 : 2);
   const text2 = `${JSON.stringify(value, null, indent)}${raw.trim() && !raw.endsWith("\n") ? "" : "\n"}`;
   const mark = raw.startsWith("\uFEFF") ? "\uFEFF" : "";
-  writeFileAtomic(file, `${mark}${raw.includes("\r\n") ? text2.replaceAll("\n", "\r\n") : text2}`, { followLink: true, ...options });
+  return `${mark}${raw.includes("\r\n") ? text2.replaceAll("\n", "\r\n") : text2}`;
+}
+function updateUserJson(file, change, options) {
+  return updateSharedFile(file, (bytes) => {
+    const value = change(parseUserJson(bytes));
+    return value === void 0 ? void 0 : inStyleOf(bytes?.toString("utf8") ?? "", value);
+  }, { followLink: true, ...options });
 }
 
 // lib/omp.mjs
-import fs9 from "node:fs";
+import fs8 from "node:fs";
 import os4 from "node:os";
 import path10 from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -30265,7 +30342,7 @@ function findOmpBinary({ fresh = false } = {}) {
   let found = null;
   for (const c of candidates) {
     try {
-      if (c && fs9.statSync(c).isFile()) {
+      if (c && fs8.statSync(c).isFile()) {
         found = c;
         break;
       }
@@ -30305,8 +30382,11 @@ var agyBinCache = { at: 0, path: null };
 function findAgyBinary({ fresh = false } = {}) {
   if (!fresh && agyBinCache.at && Date.now() - agyBinCache.at < 6e4)
     return agyBinCache.path;
-  let found = findProgram("agy");
-  if (!found) {
+  const chosen = process.env.AGY_BIN;
+  let found = chosen ? null : findProgram("agy");
+  if (chosen && fs8.statSync(chosen, { throwIfNoEntry: false })?.isFile())
+    found = chosen;
+  if (!found && !chosen) {
     const home = os4.homedir();
     const candidates = IS_WIN2 ? [
       path10.join(home, ".local", "bin", "agy.exe"),
@@ -30321,7 +30401,7 @@ function findAgyBinary({ fresh = false } = {}) {
     ];
     for (const c of candidates) {
       try {
-        if (c && fs9.statSync(c).isFile()) {
+        if (c && fs8.statSync(c).isFile()) {
           found = c;
           break;
         }
@@ -30379,7 +30459,7 @@ function readOmpAuthState() {
   const dbPath = path10.join(ompAgentDir(), "agent.db");
   const empty = { accounts: [], quotas: [], providerMeta: {}, recentModels: [] };
   const sqlite = loadSqlite();
-  if (!sqlite || !fs9.existsSync(dbPath))
+  if (!sqlite || !fs8.existsSync(dbPath))
     return empty;
   let db;
   try {
@@ -30868,7 +30948,7 @@ function detectIdaInstall(cfgDir) {
   if (IS_WIN2) {
     const pf = process.env.ProgramFiles || "C:\\Program Files";
     try {
-      for (const name of fs9.readdirSync(pf)) {
+      for (const name of fs8.readdirSync(pf)) {
         if (/^IDA\s+(?:Professional|Pro|Home|Free)/i.test(name)) {
           candidates.push(path10.join(pf, name));
         }
@@ -30877,7 +30957,7 @@ function detectIdaInstall(cfgDir) {
     }
   } else if (IS_MAC) {
     try {
-      for (const name of fs9.readdirSync("/Applications")) {
+      for (const name of fs8.readdirSync("/Applications")) {
         if (/^IDA/i.test(name)) candidates.push(path10.join("/Applications", name));
       }
     } catch {
@@ -30885,7 +30965,7 @@ function detectIdaInstall(cfgDir) {
   } else {
     for (const root of ["/opt", path10.join(os4.homedir(), "ida")]) {
       try {
-        for (const name of fs9.readdirSync(root)) {
+        for (const name of fs8.readdirSync(root)) {
           if (/^ida/i.test(name)) candidates.push(path10.join(root, name));
         }
       } catch {
@@ -30894,7 +30974,7 @@ function detectIdaInstall(cfgDir) {
   }
   for (const dir of candidates) {
     try {
-      if (!fs9.statSync(dir).isDirectory()) continue;
+      if (!fs8.statSync(dir).isDirectory()) continue;
       const verM = path10.basename(dir).match(/(\d+(?:\.\d+)+)/);
       return { installed: true, status: "ready", version: verM ? verM[1] : "installed", path: dir };
     } catch {
@@ -30909,7 +30989,7 @@ function detectGhidraInstall(cfgDir) {
   const ompDir = ompAgentDir();
   for (const base of [ompDir, path10.join(ompDir, "disasm"), path10.join(os4.homedir(), ".omp")]) {
     try {
-      for (const name of fs9.readdirSync(base)) {
+      for (const name of fs8.readdirSync(base)) {
         if (/^ghidra/i.test(name)) candidates.push(path10.join(base, name));
       }
     } catch {
@@ -30917,7 +30997,7 @@ function detectGhidraInstall(cfgDir) {
   }
   for (const dir of candidates) {
     try {
-      if (fs9.existsSync(path10.join(dir, "Ghidra", "application.properties"))) {
+      if (fs8.existsSync(path10.join(dir, "Ghidra", "application.properties"))) {
         const verM = path10.basename(dir).match(/(\d+(?:\.\d+)+)/);
         return { installed: true, status: "ready", version: verM ? verM[1] : "installed", path: dir };
       }
@@ -30939,7 +31019,7 @@ function detectBinjaInstall(cfgDir) {
   }
   for (const dir of candidates) {
     try {
-      if (fs9.statSync(dir).isDirectory()) {
+      if (fs8.statSync(dir).isDirectory()) {
         return { installed: true, status: "ready", version: "installed", path: dir };
       }
     } catch {
@@ -30992,14 +31072,14 @@ async function stopOmpDisasmUnit(id) {
 var BIN_EXTS = /* @__PURE__ */ new Set([".exe", ".dll", ".sys", ".so", ".dylib", ".elf", ".wasm", ".i64", ".idb", ".bndb"]);
 var SKIP_DIRS = /* @__PURE__ */ new Set(["node_modules", ".git", ".venv", "venv", "__pycache__", ".next", ".cache", ".omp", ".claude"]);
 function scanWorkspaceBinaries(workspaceDir, limit = 20) {
-  if (!workspaceDir || !fs9.existsSync(workspaceDir)) return [];
+  if (!workspaceDir || !fs8.existsSync(workspaceDir)) return [];
   const root = path10.resolve(workspaceDir);
   const found = [];
   const walk = (dir, depth) => {
     if (depth > 3 || found.length >= limit) return;
     let ents;
     try {
-      ents = fs9.readdirSync(dir, { withFileTypes: true });
+      ents = fs8.readdirSync(dir, { withFileTypes: true });
     } catch {
       return;
     }
@@ -31012,7 +31092,7 @@ function scanWorkspaceBinaries(workspaceDir, limit = 20) {
         if (!BIN_EXTS.has(ext)) continue;
         const full = path10.join(dir, e.name);
         try {
-          const st = fs9.statSync(full);
+          const st = fs8.statSync(full);
           found.push({
             name: e.name,
             relPath: path10.relative(root, full).replace(/\\/g, "/"),
@@ -31074,6 +31154,7 @@ function readOmpServers() {
 var readOmpServerNames = () => Object.keys(readOmpServers()?.mcpServers ?? {});
 
 // lib/omp-servers.mjs
+var FIRST_COPY = "before-prism";
 var SECRET_NAME = /(key|token|secret|passw|pwd|auth|credential|bearer)/i;
 var REMOTE_FIELDS = ["url", "serverUrl", "httpUrl"];
 var REMOTE_TYPES = /* @__PURE__ */ new Set(["http", "sse"]);
@@ -31176,28 +31257,21 @@ function ownerOf(doc, mcp, secrets) {
 function isUsersServer(mcp, secrets) {
   return ownerOf(readOmpServers() ?? {}, mcp, secrets) === "user";
 }
-function keepFirstCopy(file) {
-  const label = "before-prism";
+function hasCopy(file, label) {
   const folder = path12.join(stateDir(), "backups");
-  const kept = fs10.existsSync(folder) && fs10.readdirSync(folder).some((name) => name.startsWith(`${path12.basename(file)}.${label}.`));
-  if (!kept)
-    keepCopy(file, label);
+  return fs9.existsSync(folder) && fs9.readdirSync(folder).some((name) => name.startsWith(`${path12.basename(file)}.${label}.`));
 }
 function updateOmpMcpFile(change) {
   const file = ompMcpPath();
-  withLock(file, () => {
-    const { state, value } = readUserJson(file);
+  withLock(file, () => updateUserJson(file, ({ state, value }) => {
     const doc = state === "missing" ? {} : value;
     if (!isRecord(doc) || !isRecord(serversOf(doc)))
       throw new Error(`Prism could not read the MCP list in ${file}, so it was left unchanged. Fix the JSON in that file and try again.`);
     const before = { ...doc, mcpServers: serversOf(doc) };
     const next = structuredClone(before);
     change(next);
-    if (isDeepStrictEqual2(next, before))
-      return;
-    keepFirstCopy(file);
-    rewriteUserJson(file, next, { sync: true, mode: fs10.existsSync(file) ? void 0 : 384 });
-  });
+    return isDeepStrictEqual2(next, before) ? void 0 : next;
+  }, { sync: true, newMode: 384, copyLabel: hasCopy(file, FIRST_COPY) ? "" : FIRST_COPY }));
 }
 function editArguments(own, spec, before) {
   if (!Array.isArray(own) || !Array.isArray(before))
@@ -31245,8 +31319,9 @@ function changeUsersServer(mcp, { next = mcp, secrets, enabled, secret: changedK
   const spec = toSpec(next, secrets);
   if (isDeepStrictEqual2(before, spec) && enabled === void 0 && !secret)
     return "same";
-  let state = "unchanged";
+  let state = "";
   updateOmpMcpFile((doc) => {
+    state = "unchanged";
     const name = nameIn(doc, mcp);
     const entry = entryOf(doc, name);
     if (!isRecord(entry)) {
@@ -31283,7 +31358,7 @@ function writeOwnEntry(doc, mcp, spec, before = spec) {
   return name || mcp.id;
 }
 function putMcpInOmp(mcp, secrets, { previous, onlyExisting = false, enable = false } = {}) {
-  let state = "absent";
+  let state = "";
   updateOmpMcpFile((doc) => {
     const known2 = previous || { mcp, secrets };
     const owner = ownerOf(doc, known2.mcp, known2.secrets);
@@ -31303,8 +31378,9 @@ function putMcpInOmp(mcp, secrets, { previous, onlyExisting = false, enable = fa
   return state;
 }
 function takeMcpFromOmp(mcp, secrets) {
-  let state = "absent";
+  let state = "";
   updateOmpMcpFile((doc) => {
+    state = "absent";
     const name = nameIn(doc, mcp);
     const owner = name && ownerOf(doc, mcp, secrets);
     if (owner === "prism") {
@@ -31677,7 +31753,7 @@ function readRecord(file) {
 function configStatus() {
   const { state, error: error2 } = readRecord(configPath());
   const backup = configBackupPath();
-  const backupAt = readRecord(backup).state === "ok" ? fs11.statSync(backup).mtime.toISOString() : "";
+  const backupAt = readRecord(backup).state === "ok" ? fs10.statSync(backup).mtime.toISOString() : "";
   return { state: state === "unreadable" ? "unreadable" : "ok", error: error2, path: configPath(), backupAt };
 }
 function assertConfigReadable() {
@@ -31689,7 +31765,7 @@ function assertConfigReadable() {
 }
 function migrateVault(raw, vault) {
   const old = str2(raw.vault?.path).trim() || path13.join(stateDir(), "vault");
-  if (!vault.projects.general && fs11.statSync(old, { throwIfNoEntry: false })?.isDirectory())
+  if (!vault.projects.general && fs10.statSync(old, { throwIfNoEntry: false })?.isDirectory())
     vault.projects.general = { id: "general", name: "general", workspacePath: "", path: old, lastOpenedAt: (/* @__PURE__ */ new Date()).toISOString() };
 }
 function migrateToOmpProviders(cfg) {
@@ -31717,8 +31793,8 @@ function migrateConfig(raw) {
   return cfg;
 }
 function dropRetiredOmpServer() {
-  updateOmpMcpFile((servers) => {
-    delete servers["ida-pro-mcp"];
+  updateOmpMcpFile(({ mcpServers }) => {
+    delete mcpServers["ida-pro-mcp"];
   });
 }
 function attempt(label, action) {
@@ -31754,7 +31830,7 @@ function createOrMigrateConfig() {
   const cfg = state === "ok" ? migrateConfig(value) : normalizeConfig(defaultConfig());
   if (!value?.v3_5_migrated)
     attempt("local MCP scan failed", () => importScannedMcps(cfg));
-  if (state === "ok" && !value.v5_2_migrated)
+  if (state === "ok" && !value.v5_2_migrated && value.mcps?.["ida-pro-mcp"])
     attempt("retired MCP cleanup failed", dropRetiredOmpServer);
   return writeConfig(cfg);
 }
@@ -32077,8 +32153,8 @@ var MAX_USAGE_READ = 16 * 1024 * 1024;
 var num = (v) => Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : 0;
 function appendUsageEntry(entry) {
   try {
-    fs11.mkdirSync(stateDir(), { recursive: true });
-    fs11.appendFileSync(usagePath(), JSON.stringify({ ts: (/* @__PURE__ */ new Date()).toISOString(), ...entry }) + "\n", "utf8");
+    fs10.mkdirSync(stateDir(), { recursive: true });
+    fs10.appendFileSync(usagePath(), JSON.stringify({ ts: (/* @__PURE__ */ new Date()).toISOString(), ...entry }) + "\n", "utf8");
     return true;
   } catch (e) {
     log3("usage append failed:", e?.message);
@@ -32089,15 +32165,15 @@ var ACCOUNT_ORDER = ["gemini", "claude", "openai", "custom"];
 var costNum = (v) => Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0;
 function readUsageTail(file, size) {
   if (size <= MAX_USAGE_READ)
-    return fs11.readFileSync(file, "utf8");
-  const handle2 = fs11.openSync(file, "r");
+    return fs10.readFileSync(file, "utf8");
+  const handle2 = fs10.openSync(file, "r");
   try {
     const buffer = Buffer.alloc(MAX_USAGE_READ);
-    fs11.readSync(handle2, buffer, 0, MAX_USAGE_READ, size - MAX_USAGE_READ);
+    fs10.readSync(handle2, buffer, 0, MAX_USAGE_READ, size - MAX_USAGE_READ);
     const text2 = buffer.toString("utf8");
     return text2.slice(text2.indexOf("\n") + 1);
   } finally {
-    fs11.closeSync(handle2);
+    fs10.closeSync(handle2);
   }
 }
 function parseUsageRow(line) {
@@ -32116,7 +32192,7 @@ var usageRows = { key: "", rows: [] };
 var usageSummary = { rows: null, key: "", value: null };
 function readUsageLog() {
   const file = usagePath();
-  const stat = fs11.statSync(file, { throwIfNoEntry: false });
+  const stat = fs10.statSync(file, { throwIfNoEntry: false });
   const key = stat ? `${file}:${stat.size}:${stat.mtimeMs}` : "";
   if (key !== usageLog.key) {
     const rows = stat ? readUsageTail(file, stat.size).split("\n").map(parseUsageRow).filter(Boolean) : [];
@@ -32219,19 +32295,19 @@ function recentUsage(project, limit = 50, rows = readUsageRows()) {
   return rows.filter((row) => row.project === project).sort((a, b) => a.ts < b.ts ? 1 : -1).slice(0, limit).map(summarizeUsageRow);
 }
 function clearUsageLog() {
-  fs11.mkdirSync(stateDir(), { recursive: true });
-  fs11.writeFileSync(usagePath(), "", "utf8");
+  fs10.mkdirSync(stateDir(), { recursive: true });
+  fs10.writeFileSync(usagePath(), "", "utf8");
 }
 function secureStateFolder() {
   if (process.platform === "win32")
     return;
-  const stat = fs11.lstatSync(stateDir(), { throwIfNoEntry: false });
+  const stat = fs10.lstatSync(stateDir(), { throwIfNoEntry: false });
   if (stat?.isDirectory() && stat.uid === process.getuid() && stat.mode & 63)
-    attempt("could not make the state folder private", () => fs11.chmodSync(stateDir(), 448));
+    attempt("could not make the state folder private", () => fs10.chmodSync(stateDir(), 448));
 }
 
 // lib/vault.mjs
-import fs12 from "node:fs";
+import fs11 from "node:fs";
 import path14 from "node:path";
 var log4 = (...a) => console.error("[ai-hub:vault]", ...a);
 var MAX_NOTE_BYTES = 5 * 1024 * 1024;
@@ -32250,7 +32326,7 @@ function countMd(root) {
     if (depth > MAX_DEPTH || n >= MAX_FILES) return;
     let ents;
     try {
-      ents = fs12.readdirSync(dir, { withFileTypes: true });
+      ents = fs11.readdirSync(dir, { withFileTypes: true });
     } catch {
       return;
     }
@@ -32265,7 +32341,7 @@ function countMd(root) {
 }
 function looksLikeVault(dir) {
   try {
-    return fs12.readdirSync(dir).some((name) => VAULT_ENTRIES.has(name));
+    return fs11.readdirSync(dir).some((name) => VAULT_ENTRIES.has(name));
   } catch {
     return false;
   }
@@ -32280,7 +32356,7 @@ function projectRecords(cfg) {
   const root = resolveVaultsRoot(cfg);
   let ents = [];
   try {
-    ents = fs12.readdirSync(root, { withFileTypes: true });
+    ents = fs11.readdirSync(root, { withFileTypes: true });
   } catch {
   }
   const isOwnRoot = root === path14.join(stateDir(), "vaults");
@@ -32376,14 +32452,14 @@ function resolveSafePath(vaultRoot, relPath) {
   const abs = path14.resolve(root, ...rel.split("/"));
   if (!abs.startsWith(root + path14.sep))
     throw new Error(`Path escapes the vault: ${relPath}`);
-  if (!fs12.existsSync(root))
+  if (!fs11.existsSync(root))
     return { rel, abs };
   let existing = abs;
-  while (!fs12.existsSync(existing)) {
+  while (!fs11.existsSync(existing)) {
     existing = path14.dirname(existing);
   }
-  const realRoot = fs12.realpathSync.native(root);
-  const onDisk = path14.join(fs12.realpathSync.native(existing), path14.relative(existing, abs));
+  const realRoot = fs11.realpathSync.native(root);
+  const onDisk = path14.join(fs11.realpathSync.native(existing), path14.relative(existing, abs));
   const inside = path14.relative(realRoot, onDisk);
   if (!inside || path14.isAbsolute(inside) || inside.split(path14.sep)[0] === "..")
     throw new Error(`Path escapes the vault: ${relPath}`);
@@ -32586,7 +32662,7 @@ function isUntouchedBoilerplate(rel, raw) {
 }
 function pruneUntouchedTemplates(vaultRoot) {
   const root = path14.resolve(vaultRoot);
-  if (!fs12.existsSync(root)) return { vaultPath: root, removed: [] };
+  if (!fs11.existsSync(root)) return { vaultPath: root, removed: [] };
   const removed = [];
   const files = walkMd(root);
   for (const abs of files) {
@@ -32594,7 +32670,7 @@ function pruneUntouchedTemplates(vaultRoot) {
     if (!TEMPLATE_NOTES.has(rel) && !rel.startsWith("99-Templates/")) continue;
     withVaultLock(root, () => {
       if (!isUntouchedBoilerplate(rel, readText(abs))) return;
-      fs12.rmSync(abs, { force: true });
+      fs11.rmSync(abs, { force: true });
       invalidate(abs);
       removed.push(rel);
     });
@@ -32602,7 +32678,7 @@ function pruneUntouchedTemplates(vaultRoot) {
   for (const d of ["99-Templates", "02-Notes", "03-Sessions", "04-Decisions", "05-Contacts"]) {
     const absDir = path14.join(root, d);
     try {
-      if (fs12.existsSync(absDir) && fs12.readdirSync(absDir).length === 0) fs12.rmdirSync(absDir);
+      if (fs11.existsSync(absDir) && fs11.readdirSync(absDir).length === 0) fs11.rmdirSync(absDir);
     } catch {
     }
   }
@@ -32610,9 +32686,9 @@ function pruneUntouchedTemplates(vaultRoot) {
 }
 function initVaultStructure(vaultRoot, opts = {}) {
   const root = path14.resolve(vaultRoot);
-  const isNew = fs12.mkdirSync(root, { recursive: true }) !== void 0;
+  const isNew = fs11.mkdirSync(root, { recursive: true }) !== void 0;
   if (isNew)
-    fs12.writeFileSync(path14.join(root, VAULT_MARKER), "Prism created this vault.\n");
+    fs11.writeFileSync(path14.join(root, VAULT_MARKER), "Prism created this vault.\n");
   const pruned = opts?.pruneTemplates ? pruneUntouchedTemplates(root).removed : [];
   return { vaultPath: root, created: [], existed: 0, removed: pruned };
 }
@@ -32815,7 +32891,7 @@ function walkMd(root) {
     if (depth > MAX_DEPTH || out.length >= MAX_FILES) return;
     let ents;
     try {
-      ents = fs12.readdirSync(dir, { withFileTypes: true });
+      ents = fs11.readdirSync(dir, { withFileTypes: true });
     } catch {
       return;
     }
@@ -32887,7 +32963,7 @@ function buildResolver(notes) {
 }
 function scanCore(vaultRoot) {
   const root = path14.resolve(vaultRoot);
-  const files = fs12.existsSync(root) ? walkMd(root) : [];
+  const files = fs11.existsSync(root) ? walkMd(root) : [];
   const seen = /* @__PURE__ */ new Set();
   const bases = [];
   const raws = /* @__PURE__ */ new Map();
@@ -32895,7 +32971,7 @@ function scanCore(vaultRoot) {
   for (const abs of files) {
     let st;
     try {
-      st = fs12.statSync(abs);
+      st = fs11.statSync(abs);
     } catch {
       continue;
     }
@@ -32905,7 +32981,7 @@ function scanCore(vaultRoot) {
     if (!c || c.mtimeMs !== st.mtimeMs || c.size !== st.size) {
       let raw;
       try {
-        raw = fs12.readFileSync(abs, "utf8");
+        raw = fs11.readFileSync(abs, "utf8");
       } catch {
         continue;
       }
@@ -33022,7 +33098,7 @@ function sectionRange(headings, h, totalLines) {
 }
 function locate(vaultRoot, relPath, scan) {
   const target = resolveSafePath(vaultRoot, relPath);
-  if (fs12.existsSync(target.abs) && fs12.statSync(target.abs).isFile()) return target;
+  if (fs11.existsSync(target.abs) && fs11.statSync(target.abs).isFile()) return target;
   const s = scan || scanCore(vaultRoot);
   const hit = s.resolve(String(relPath));
   if (hit) return { rel: hit, abs: path14.join(s.root, ...hit.split("/")) };
@@ -33191,16 +33267,11 @@ var VaultConflict = class extends Error {
     this.data = { conflict: true, version: version2 };
   }
 };
-function readNoteText(rel, abs) {
-  const bytes = fs12.readFileSync(abs);
+function decodeNote(rel, bytes) {
   const raw = bytes.toString("utf8");
   if (raw.includes("\uFFFD") && !Buffer.from(raw).equals(bytes))
     throw new Error(`${rel} is not saved as UTF-8, so editing it here would damage it. Convert the file to UTF-8 first.`);
   return raw;
-}
-function atomicWrite(abs, content) {
-  writeFileAtomic(abs, content, { sync: true });
-  invalidate(abs);
 }
 var checkContent = (c) => {
   if (typeof c !== "string") throw new Error("Content must be a string");
@@ -33208,40 +33279,49 @@ var checkContent = (c) => {
 };
 var isFile = (abs) => {
   try {
-    return fs12.statSync(abs).isFile();
+    return fs11.statSync(abs).isFile();
   } catch {
     return false;
   }
 };
 function writeVaultNote(vaultRoot, relPath, content, { overwrite = true, baseVersion } = {}) {
   checkContent(content);
-  return withVaultLock(vaultRoot, () => {
+  const save = () => {
     const { rel, abs } = resolveSafePath(vaultRoot, relPath);
-    const existed = fs12.existsSync(abs);
+    const existed = fs11.existsSync(abs);
     if (existed && !isFile(abs))
       throw new Error(`Not a note file: ${rel}`);
+    const current = existed ? fs11.readFileSync(abs) : null;
     if (baseVersion !== void 0) {
-      const version2 = existed ? hashText(readNoteText(rel, abs)) : "";
+      const version2 = existed ? hashText(decodeNote(rel, current)) : "";
       if (version2 !== baseVersion)
         throw new VaultConflict(rel, version2);
     } else if (existed && !overwrite)
       throw new Error(`Note already exists: ${rel} (pass overwrite:true to replace it)`);
     if (!existed)
       assertPortableName(rel);
-    atomicWrite(abs, content);
+    const mustMatch = baseVersion !== void 0 || !overwrite;
+    if (!writeFileAtomic(abs, content, { sync: true, replaces: mustMatch ? current : void 0 }))
+      return save();
+    invalidate(abs);
     return { path: rel, created: !existed, sizeBytes: Buffer.byteLength(content), version: hashText(content) };
-  });
+  };
+  return withVaultLock(vaultRoot, save);
 }
 function editVaultNote(vaultRoot, relPath, change) {
   return withVaultLock(vaultRoot, () => {
     const { rel, abs } = resolveSafePath(vaultRoot, relPath);
-    const existed = isFile(abs);
-    if (!existed)
+    if (!isFile(abs))
       assertPortableName(rel);
-    const next = change(existed ? readNoteText(rel, abs) : null, rel);
-    checkContent(next);
-    atomicWrite(abs, next);
-    return { path: rel, created: !existed, sizeBytes: Buffer.byteLength(next), version: hashText(next) };
+    let result2 = null;
+    updateSharedFile(abs, (bytes) => {
+      const next = change(bytes && decodeNote(rel, bytes), rel);
+      checkContent(next);
+      result2 = { path: rel, created: !bytes, sizeBytes: Buffer.byteLength(next), version: hashText(next) };
+      return next;
+    }, { sync: true });
+    invalidate(abs);
+    return result2;
   });
 }
 function patchVaultNote(vaultRoot, relPath, oldText, newText) {
@@ -33345,7 +33425,7 @@ function renameTarget(vaultRoot, from, newPath) {
     const name = path14.posix.basename(safeRelPath(newPath));
     return { rel: path14.posix.join(path14.posix.dirname(from.rel), name), abs: path14.join(path14.dirname(from.abs), name) };
   }
-  if (fs12.existsSync(target.abs))
+  if (fs11.existsSync(target.abs))
     throw new Error(`Destination already exists: ${target.rel}`);
   assertPortableName(target.rel);
   return target;
@@ -33371,7 +33451,7 @@ function moveVaultNote(vaultRoot, oldPath, newPath, { updateLinks = true } = {})
     if (lt === oldTitle) return null;
     return null;
   };
-  fs12.mkdirSync(path14.dirname(to.abs), { recursive: true });
+  fs11.mkdirSync(path14.dirname(to.abs), { recursive: true });
   renameWhenFree(from.abs, to.abs);
   invalidate(from.abs);
   invalidate(to.abs);
@@ -33381,14 +33461,18 @@ function moveVaultNote(vaultRoot, oldPath, newPath, { updateLinks = true } = {})
     const rel = n.path === from.rel ? to.rel : n.path;
     const abs = path14.join(s.root, ...rel.split("/"));
     try {
-      const raw = readNoteText(rel, abs);
-      const wiki = rewriteWikilinks(raw, mapTarget);
-      const md = rewriteMdLinks(wiki.text, (t) => resolveFileLink({ target: t }, n.folder, s.byPath, s.resolve) === from.rel ? path14.posix.relative(folderOf(rel), to.rel) : null);
-      const r = { text: md.text, changed: wiki.changed + md.changed };
-      if (r.changed) {
-        atomicWrite(abs, r.text);
+      let changed = 0;
+      updateSharedFile(abs, (bytes) => {
+        if (!bytes) throw new Error("the note is gone");
+        const wiki = rewriteWikilinks(decodeNote(rel, bytes), mapTarget);
+        const md = rewriteMdLinks(wiki.text, (t) => resolveFileLink({ target: t }, n.folder, s.byPath, s.resolve) === from.rel ? path14.posix.relative(folderOf(rel), to.rel) : null);
+        changed = wiki.changed + md.changed;
+        return changed ? md.text : void 0;
+      }, { sync: true });
+      if (changed) {
+        invalidate(abs);
         updatedFiles.push(rel);
-        updatedLinks += r.changed;
+        updatedLinks += changed;
       }
     } catch (e) {
       log4("link update failed for", rel, e?.message);
@@ -33401,7 +33485,7 @@ function deleteVaultNote(vaultRoot, relPath) {
     const { rel, abs } = resolveSafePath(vaultRoot, relPath);
     if (!isFile(abs))
       throw new Error(`Note not found: ${rel}`);
-    fs12.unlinkSync(abs);
+    fs11.unlinkSync(abs);
     invalidate(abs);
     return { path: rel, deleted: true };
   });
@@ -33445,10 +33529,10 @@ function buildVaultGraph(vaultRoot) {
   return { nodes, edges, folders: [...new Set(notes.map((n) => n.folder).filter(Boolean))].sort() };
 }
 function copyIntoVault(source, target, overwrite) {
-  if (!overwrite && fs12.existsSync(target))
+  if (!overwrite && fs11.existsSync(target))
     return false;
-  fs12.mkdirSync(path14.dirname(target), { recursive: true });
-  fs12.copyFileSync(source, target);
+  fs11.mkdirSync(path14.dirname(target), { recursive: true });
+  fs11.copyFileSync(source, target);
   invalidate(target);
   return true;
 }
@@ -33457,13 +33541,13 @@ function importFromDirectory(vaultRoot, sourceDir, { overwrite = false } = {}) {
   const src = path14.resolve(expandHome(String(sourceDir || "")));
   let st;
   try {
-    st = fs12.statSync(src);
+    st = fs11.statSync(src);
   } catch {
     throw new Error(`Source folder not found: ${src}`);
   }
   if (!st.isDirectory()) throw new Error(`Source is not a folder: ${src}`);
   if (src === root) throw new Error("Source folder is the vault itself");
-  fs12.mkdirSync(root, { recursive: true });
+  fs11.mkdirSync(root, { recursive: true });
   let imported = 0;
   let skipped = 0;
   const files = [];
@@ -33471,7 +33555,7 @@ function importFromDirectory(vaultRoot, sourceDir, { overwrite = false } = {}) {
     if (depth > MAX_DEPTH) return;
     let ents;
     try {
-      ents = fs12.readdirSync(dir, { withFileTypes: true });
+      ents = fs11.readdirSync(dir, { withFileTypes: true });
     } catch {
       return;
     }
@@ -33486,7 +33570,7 @@ function importFromDirectory(vaultRoot, sourceDir, { overwrite = false } = {}) {
       if (!e.isFile() || !/\.md$/i.test(e.name)) continue;
       try {
         const dst = resolveSafePath(root, toPosix(path14.relative(src, abs)));
-        const copied = fs12.statSync(abs).size <= MAX_NOTE_BYTES && withVaultLock(root, () => copyIntoVault(abs, dst.abs, overwrite));
+        const copied = fs11.statSync(abs).size <= MAX_NOTE_BYTES && withVaultLock(root, () => copyIntoVault(abs, dst.abs, overwrite));
         if (!copied) {
           skipped++;
           continue;
@@ -33505,17 +33589,17 @@ function importFromDirectory(vaultRoot, sourceDir, { overwrite = false } = {}) {
 
 // lib/runs.mjs
 import { spawn as spawn2 } from "node:child_process";
-import fs16 from "node:fs";
+import fs15 from "node:fs";
 import path18 from "node:path";
 
 // lib/run-cleanup.mjs
-import fs14 from "node:fs";
+import fs13 from "node:fs";
 import path16 from "node:path";
 
 // lib/worktree.mjs
 import crypto3 from "node:crypto";
 import { execFile as execFile2 } from "node:child_process";
-import fs13 from "node:fs";
+import fs12 from "node:fs";
 import path15 from "node:path";
 var STATE_SUFFIX = ".worktree.json";
 var CLAIM_REFRESH_MS = 10 * 1e3;
@@ -33587,8 +33671,8 @@ function without(paths) {
   return ["--", ".", ...paths.map((name) => `:(exclude,literal)${name}`)];
 }
 async function snapshotTree(cwd, sourceIndex, temporaryIndex, { env: location = {}, excluded = [] } = {}) {
-  if (fs13.existsSync(sourceIndex))
-    fs13.copyFileSync(sourceIndex, temporaryIndex);
+  if (fs12.existsSync(sourceIndex))
+    fs12.copyFileSync(sourceIndex, temporaryIndex);
   const env = { ...location, GIT_INDEX_FILE: temporaryIndex };
   try {
     await git(cwd, ["add", "-A", ...without(excluded)], { env });
@@ -33597,8 +33681,8 @@ async function snapshotTree(cwd, sourceIndex, temporaryIndex, { env: location = 
     error2.emptyRepository = /'(.+?)\/?' does not have a commit checked out/.exec(error2.stderr || "")?.[1] || "";
     throw error2;
   } finally {
-    fs13.rmSync(temporaryIndex, { force: true });
-    fs13.rmSync(`${temporaryIndex}.lock`, { force: true });
+    fs12.rmSync(temporaryIndex, { force: true });
+    fs12.rmSync(`${temporaryIndex}.lock`, { force: true });
   }
 }
 async function listLines(cwd, args) {
@@ -33610,16 +33694,16 @@ async function listOwnRefs(repo) {
   return { branches, stashes };
 }
 function removeTemporaryIndexes(runId) {
-  for (const name of fs13.existsSync(worktreesDir()) ? fs13.readdirSync(worktreesDir()) : []) {
+  for (const name of fs12.existsSync(worktreesDir()) ? fs12.readdirSync(worktreesDir()) : []) {
     if (name.startsWith(`${runId}.`))
-      fs13.rmSync(path15.join(worktreesDir(), name), { force: true });
+      fs12.rmSync(path15.join(worktreesDir(), name), { force: true });
   }
 }
 async function removeFolder(dir) {
-  for (let attempt2 = 1; attempt2 <= REMOVE_ATTEMPTS && fs13.existsSync(dir); attempt2++) {
+  for (let attempt2 = 1; attempt2 <= REMOVE_ATTEMPTS && fs12.existsSync(dir); attempt2++) {
     if (attempt2 > 1)
       await new Promise((resolve) => setTimeout(resolve, REMOVE_PAUSE_MS));
-    await fs13.promises.rm(dir, { recursive: true, force: true }).catch(() => {
+    await fs12.promises.rm(dir, { recursive: true, force: true }).catch(() => {
     });
   }
 }
@@ -33628,13 +33712,13 @@ async function releaseCheckout(record2) {
     await removeFolder(record2.dir);
     removeTemporaryIndexes(record2.runId);
   }
-  if (record2.repo && fs13.existsSync(record2.repo)) {
+  if (record2.repo && fs12.existsSync(record2.repo)) {
     await git(record2.repo, ["worktree", "remove", "--force", "--force", record2.dir]).catch(() => {
     });
     await git(record2.repo, ["update-ref", "-d", record2.ref]).catch(() => {
     });
   }
-  return !record2.dir || !fs13.existsSync(record2.dir);
+  return !record2.dir || !fs12.existsSync(record2.dir);
 }
 async function releaseAndRecord(record2) {
   const leftover = !await releaseCheckout(record2);
@@ -33682,7 +33766,7 @@ async function filledSubmodules(record2) {
   const names = rows.filter((row) => row.startsWith(`${GITLINK_MODE} `)).map((row) => row.slice(row.indexOf("	") + 1));
   return names.filter((name) => {
     const dir = path15.join(record2.dir, name);
-    return fs13.existsSync(dir) && fs13.readdirSync(dir).length > 0;
+    return fs12.existsSync(dir) && fs12.readdirSync(dir).length > 0;
   });
 }
 async function sortIgnored(record2, changed) {
@@ -33776,7 +33860,7 @@ function settleClaim(token, next, patch = "") {
     const current = readWorktree(next.runId);
     if (current?.claim?.token !== token) {
       if (patch)
-        fs13.rmSync(patch, { force: true });
+        fs12.rmSync(patch, { force: true });
       return { record: current, settled: false };
     }
     if (patch)
@@ -33785,7 +33869,7 @@ function settleClaim(token, next, patch = "") {
   });
 }
 function hasKeptCopy(record2) {
-  return Boolean(record2.gitDir) && (record2.state === "failed" || record2.kept.length > 0) && fs13.existsSync(record2.dir);
+  return Boolean(record2.gitDir) && (record2.state === "failed" || record2.kept.length > 0) && fs12.existsSync(record2.dir);
 }
 function isDiscardable(record2) {
   return record2.state === "ready" || hasKeptCopy(record2);
@@ -33798,7 +33882,7 @@ async function collectAndSettle(record2, token) {
   try {
     collected = await collectChanges(record2, token);
   } catch (error2) {
-    const place = fs13.existsSync(record2.dir) ? ` The files are still in ${record2.dir}.` : "";
+    const place = fs12.existsSync(record2.dir) ? ` The files are still in ${record2.dir}.` : "";
     return settleClaim(token, { ...record2, state: "failed", message: `The changes could not be collected: ${error2.message}${place}` });
   }
   const { changed, kept, patch } = collected;
@@ -33824,9 +33908,9 @@ async function finishWorktree(runId) {
 function rememberFiles(repo, changed) {
   return changed.map(({ path: name }) => {
     const file = path15.join(repo, name);
-    const stat = fs13.lstatSync(file, { throwIfNoEntry: false });
+    const stat = fs12.lstatSync(file, { throwIfNoEntry: false });
     try {
-      return { name, file, existed: Boolean(stat), mode: stat?.mode, content: stat?.isFile() ? fs13.readFileSync(file) : null };
+      return { name, file, existed: Boolean(stat), mode: stat?.mode, content: stat?.isFile() ? fs12.readFileSync(file) : null };
     } catch (error2) {
       throw new Error(`Nothing was applied. ${name} could not be read (${error2.code}). Close the program that uses it and try again.`);
     }
@@ -33834,13 +33918,13 @@ function rememberFiles(repo, changed) {
 }
 function restoreFile({ file, existed, mode, content }) {
   if (!existed) {
-    fs13.rmSync(file, { force: true });
+    fs12.rmSync(file, { force: true });
     return;
   }
-  if (!content || fs13.existsSync(file) && fs13.readFileSync(file).equals(content))
+  if (!content || fs12.existsSync(file) && fs12.readFileSync(file).equals(content))
     return;
-  fs13.mkdirSync(path15.dirname(file), { recursive: true });
-  fs13.writeFileSync(file, content, { mode });
+  fs12.mkdirSync(path15.dirname(file), { recursive: true });
+  fs12.writeFileSync(file, content, { mode });
 }
 function restoreFiles(runId, remembered) {
   const rescue = path15.join(stateDir(), "backups", runId);
@@ -33852,8 +33936,8 @@ function restoreFiles(runId, remembered) {
       failed.push(entry.name);
       if (entry.content) {
         const copy = path15.join(rescue, entry.name);
-        fs13.mkdirSync(path15.dirname(copy), { recursive: true });
-        fs13.writeFileSync(copy, entry.content);
+        fs12.mkdirSync(path15.dirname(copy), { recursive: true });
+        fs12.writeFileSync(copy, entry.content);
       }
     }
   }
@@ -33868,7 +33952,7 @@ function conflictMessage(changed, stderr) {
 }
 async function applyPatch(record2) {
   const patch = patchFile(record2.runId);
-  if (!fs13.existsSync(record2.repo))
+  if (!fs12.existsSync(record2.repo))
     throw new Error(`Nothing was applied. ${record2.repo} no longer exists.`);
   const flags = ["apply", "--whitespace=nowarn"];
   await git(record2.repo, [...flags, "--check", patch]).catch((error2) => {
@@ -33916,7 +34000,7 @@ async function discardWorktree(runId) {
   const wasApplied = record2.state === "applied";
   const change = wasApplied ? { message: "The changes were applied, and the isolated copy was removed." } : { state: "discarded", message: "The changes were discarded." };
   if (!wasApplied)
-    fs13.rmSync(patchFile(runId), { force: true });
+    fs12.rmSync(patchFile(runId), { force: true });
   settleClaim(token, { ...record2, ...change, kept: [], leftover: true });
   return worktreeSummary(await releaseAndRecord(record2));
 }
@@ -33929,13 +34013,13 @@ async function dropWorktree(runId) {
     return false;
   if (record2?.leftover)
     return false;
-  fs13.rmSync(patchFile(runId), { force: true });
-  fs13.rmSync(stateFile(runId), { force: true });
+  fs12.rmSync(patchFile(runId), { force: true });
+  fs12.rmSync(stateFile(runId), { force: true });
   return true;
 }
 function listWorktreeIds() {
   try {
-    return fs13.readdirSync(runsDir()).filter((name) => name.endsWith(STATE_SUFFIX)).map((name) => name.slice(0, -STATE_SUFFIX.length));
+    return fs12.readdirSync(runsDir()).filter((name) => name.endsWith(STATE_SUFFIX)).map((name) => name.slice(0, -STATE_SUFFIX.length));
   } catch {
     return [];
   }
@@ -33958,18 +34042,18 @@ var ORPHAN_SESSION_AGE_MS = 60 * 60 * 1e3;
 var RUN_SIDE_FILE_RE = /^(run-[A-Za-z0-9_-]+)\.(?:prompt\.txt|system\.txt|(?:[0-9a-f]+\.)?patch|worktree\.json)$/;
 function listRunsDir() {
   try {
-    return fs14.readdirSync(runsDir());
+    return fs13.readdirSync(runsDir());
   } catch {
     return [];
   }
 }
 function ageOf(file) {
-  const modifiedAt = fs14.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+  const modifiedAt = fs13.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
   return modifiedAt === void 0 ? 0 : Date.now() - modifiedAt;
 }
 function removeSession(file) {
-  fs14.rmSync(file, { force: true });
-  fs14.rmSync(file.slice(0, -".jsonl".length), { recursive: true, force: true });
+  fs13.rmSync(file, { force: true });
+  fs13.rmSync(file.slice(0, -".jsonl".length), { recursive: true, force: true });
 }
 function removeSessions(removedIds) {
   const referenced = /* @__PURE__ */ new Set();
@@ -33986,11 +34070,11 @@ function removeSessions(removedIds) {
   }
 }
 function removeTextFiles(id) {
-  fs14.rmSync(promptFile(id), { force: true });
-  fs14.rmSync(systemPromptFile(id), { force: true });
+  fs13.rmSync(promptFile(id), { force: true });
+  fs13.rmSync(systemPromptFile(id), { force: true });
   for (const name of listRunsDir()) {
     if (name.startsWith(`${id}.`) && /\.[0-9a-f]+\.patch$/.test(name))
-      fs14.rmSync(path16.join(runsDir(), name), { force: true });
+      fs13.rmSync(path16.join(runsDir(), name), { force: true });
   }
 }
 async function removeOrphanFiles() {
@@ -34019,7 +34103,7 @@ async function removeRuns(runs) {
       sessions2.add(id);
     }
     removeTextFiles(run.id);
-    fs14.rmSync(recordFile(run.id), { force: true });
+    fs13.rmSync(recordFile(run.id), { force: true });
   }
   await removeOrphanFiles();
   removeSessions(sessions2);
@@ -34030,7 +34114,7 @@ async function removeRuns(runs) {
 }
 
 // lib/changes.mjs
-import fs15 from "node:fs";
+import fs14 from "node:fs";
 import path17 from "node:path";
 import zlib from "node:zlib";
 
@@ -34473,7 +34557,7 @@ var EDIT_ROW = /^([ +-])\s*(\d+) ?\|(.*)$/;
 var EDIT_STATUS = { create: "added", add: "added", delete: "deleted", remove: "deleted" };
 function readJsonLines(file) {
   const entries = [];
-  for (const line of fs15.readFileSync(file, "utf8").split("\n")) {
+  for (const line of fs14.readFileSync(file, "utf8").split("\n")) {
     if (!line.trim())
       continue;
     try {
@@ -34493,7 +34577,7 @@ function applySplices(lines, splices) {
   return [...parts, lines.slice(position)].flat();
 }
 function readBlob(folder, id) {
-  return zlib.gunzipSync(fs15.readFileSync(path17.join(folder, "blobs", id))).toString("utf8");
+  return zlib.gunzipSync(fs14.readFileSync(path17.join(folder, "blobs", id))).toString("utf8");
 }
 function replayEntry(folder, state, entry, isOwn) {
   if (entry.base !== void 0) {
@@ -34667,7 +34751,7 @@ function editChanges(sessionFile, root) {
   return result("edits", [...files.values()], patches, ["OMP kept no change journal for this run, so this shows only what the edit tool changed."]);
 }
 function readSessionChanges({ folder, agent = "", sessionFile, root = "" }) {
-  if (!fs15.existsSync(path17.join(folder, "changes.jsonl")))
+  if (!fs14.existsSync(path17.join(folder, "changes.jsonl")))
     return editChanges(sessionFile, root);
   const changes2 = journalChanges(folder, agent, root);
   if (!changes2.files.length && !changes2.note)
@@ -34677,7 +34761,7 @@ function readSessionChanges({ folder, agent = "", sessionFile, root = "" }) {
 function readWorktreeChanges(record2) {
   let patch = "";
   try {
-    patch = fs15.readFileSync(patchFile(record2.runId), "utf8").replace(BINARY_PATCH, "Binary files differ\n");
+    patch = fs14.readFileSync(patchFile(record2.runId), "utf8").replace(BINARY_PATCH, "Binary files differ\n");
   } catch {
   }
   return result("worktree", record2.changed, [patch], [record2.message]);
@@ -34811,7 +34895,7 @@ function healRun(run) {
 function readRecords(pattern) {
   let names = [];
   try {
-    names = fs16.readdirSync(runsDir());
+    names = fs15.readdirSync(runsDir());
   } catch {
     return [];
   }
@@ -34829,7 +34913,7 @@ function healSwarm(swarm, members) {
 }
 function workerSession(run, sessions2) {
   const file = run.sessionFile || sessions2.get(run.sessionId);
-  return file && fs16.existsSync(file) ? file : "";
+  return file && fs15.existsSync(file) ? file : "";
 }
 function hasSessionChanges(file) {
   return followJournal(file.slice(0, -".jsonl".length)).size > 0 || followSession(file)?.data.editDiffs > 0;
@@ -34843,7 +34927,7 @@ function describeWorker(run, sessions2) {
     source: "worker",
     canStop: running || isPidAlive(run.childPid) && hasActiveSession(run),
     canMessage: running && Boolean(run.sessionId),
-    canRetry: !running && (fs16.existsSync(promptFile(run.id)) || Boolean(readPrompt(run))),
+    canRetry: !running && (fs15.existsSync(promptFile(run.id)) || Boolean(readPrompt(run))),
     hasTranscript: Boolean(sessionFile),
     hasChanges: worktree ? worktree.changed.length > 0 && worktree.state !== "discarded" : Boolean(sessionFile) && hasSessionChanges(sessionFile),
     fallbackFrom: run.fallbackFrom || [],
@@ -35042,7 +35126,7 @@ async function messageRun(id, text2, { project } = {}) {
 }
 function findWorkerScript(pluginRoot) {
   const candidates = [path18.join(pluginRoot, "core", "skills", "prism", "scripts", "run-worker.mjs"), path18.join(pluginRoot, "skills", "prism", "scripts", "run-worker.mjs")];
-  const script = candidates.find((file) => fs16.existsSync(file));
+  const script = candidates.find((file) => fs15.existsSync(file));
   if (!script)
     throw new Error("run-worker.mjs not found in the plugin");
   return script;
@@ -35111,7 +35195,7 @@ function reportFailedStart(runId) {
 function startWorker(pluginRoot, prompt, options) {
   const script = findWorkerScript(pluginRoot);
   const cwd = path18.resolve(options.cwd || process.cwd());
-  if (!fs16.existsSync(cwd))
+  if (!fs15.existsSync(cwd))
     throw new Error(`The folder ${cwd} no longer exists.`);
   const settings = { ...options, cwd };
   const runId = `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -35174,7 +35258,7 @@ async function clearFinishedRuns({ project } = {}) {
   const keptSwarms = new Set(kept.map((run) => run.swarmId));
   const removedSwarms = swarms.filter((swarm) => !keptSwarms.has(swarm.id));
   for (const swarm of removedSwarms) {
-    fs16.rmSync(recordFile(swarm.id), { force: true });
+    fs15.rmSync(recordFile(swarm.id), { force: true });
   }
   return { removedRuns: finished.length - kept.length, removedSwarms: removedSwarms.length, keptRuns: kept.length, heldFolders: kept.map((run) => run.heldFolder).filter(Boolean) };
 }
@@ -35189,7 +35273,7 @@ var runOps = {
 
 // lib/omp-sync.mjs
 var import_yaml = __toESM(require_dist2(), 1);
-import fs17 from "node:fs";
+import fs16 from "node:fs";
 import path19 from "node:path";
 var RULES_START = "<!-- prism:start -->";
 var RULES_END = "<!-- prism:end -->";
@@ -35245,25 +35329,20 @@ function renderSpecialistAgentMd({ name, description, models, thinkingLevel: thi
 function isRecord3(value) {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
-function readBytes(file) {
-  return fs17.existsSync(file) ? fs17.readFileSync(file).toString("latin1") : "";
-}
-function firstCopy(file, record2) {
+function updateUserFile(update, file, record2, change, options) {
   const name = path19.basename(file);
-  if (record2.copies.includes(name))
-    return;
-  keepCopy(file, "before-prism");
-  record2.copies.push(name);
+  const isFirst = !record2.copies.includes(name);
+  if (update(file, change, { ...options, copyLabel: isFirst ? "before-prism" : "" }) && isFirst)
+    record2.copies.push(name);
 }
 function nodeCommand() {
   if (process.platform !== "win32")
     return "node";
   const belongsToOneShell = /[\\/]fnm_multishells[\\/]/i.test(process.execPath);
-  return belongsToOneShell ? fs17.realpathSync(process.execPath) : process.execPath;
+  return belongsToOneShell ? fs16.realpathSync(process.execPath) : process.execPath;
 }
 function syncServers(file, serverPath, record2) {
-  withLock(file, () => {
-    const { state, value, error: error2 } = readUserJson(file);
+  withLock(file, () => updateUserFile(updateUserJson, file, record2, ({ state, value, error: error2 }) => {
     if (state === "unreadable")
       throw new Error(`The file could not be read, so Prism left it alone. Fix it and reopen Prism. (${error2})`);
     const config2 = state === "ok" ? value : {};
@@ -35275,11 +35354,8 @@ function syncServers(file, serverPath, record2) {
     delete servers["prism-vault"];
     servers.prism = { ...servers.prism, command: nodeCommand(), args: [serverPath, "--vault-only"] };
     config2.mcpServers = servers;
-    if (JSON.stringify(config2) === before)
-      return;
-    firstCopy(file, record2);
-    rewriteUserJson(file, config2, { mode: fs17.existsSync(file) ? void 0 : 384 });
-  });
+    return JSON.stringify(config2) === before ? void 0 : config2;
+  }, { newMode: 384 }));
 }
 function lastRulesEnd(text2, from, lastLines) {
   let end = -1;
@@ -35312,14 +35388,14 @@ ${block}
 `;
 }
 function syncRules(file, source, record2, kept) {
-  const rules = Buffer.from(fs17.readFileSync(source, "utf8").replace(/\r\n/g, "\n").trim(), "utf8").toString("latin1");
+  const rules = Buffer.from(fs16.readFileSync(source, "utf8").replace(/\r\n/g, "\n").trim(), "utf8").toString("latin1");
   withLock(file, () => {
-    const current = readBytes(file);
-    const next = mergeRules(current, rules);
-    if (next !== current) {
-      firstCopy(file, record2);
-      writeFileAtomic(file, Buffer.from(next, "latin1"), { followLink: true });
-    }
+    let next = "";
+    updateUserFile(updateSharedFile, file, record2, (bytes) => {
+      const current = bytes?.toString("latin1") ?? "";
+      next = mergeRules(current, rules);
+      return next === current ? void 0 : Buffer.from(next, "latin1");
+    }, { followLink: true });
     if (next.replace(RULES_BLOCK, "").includes(RULES_HEADING))
       kept.push({ target: "AGENTS.md", detail: "An edited copy of older Prism rules is still in this file, outside Prism's own block. Delete it if you no longer need it." });
   });
@@ -35403,15 +35479,15 @@ function removeSettings(text2, signature2) {
   return next;
 }
 function cleanConfig(file, record2) {
-  const current = fs17.existsSync(file) ? fs17.readFileSync(file, "utf8") : "";
-  const next = removeSettings(current, JSON.parse(record2.configSig));
-  if (next !== current) {
-    firstCopy(file, record2);
-    writeFileAtomic(file, next, { followLink: true });
-  }
+  const signature2 = JSON.parse(record2.configSig);
+  updateUserFile(updateSharedFile, file, record2, (bytes) => {
+    const current = bytes?.toString("utf8") ?? "";
+    const next = removeSettings(current, signature2);
+    return next === current ? void 0 : next;
+  }, { followLink: true });
 }
 function reportUserSettings(file, cfg, kept) {
-  const document = (0, import_yaml.parseDocument)(fs17.existsSync(file) ? fs17.readFileSync(file, "utf8") : "");
+  const document = (0, import_yaml.parseDocument)(fs16.existsSync(file) ? fs16.readFileSync(file, "utf8") : "");
   const settings = document.errors.length ? null : document.toJS()?.task;
   const routed = new Set(Object.keys(cfg.categories).map(agentNameForCategory));
   for (const [name, effect] of [["agentModelOverrides", "model"], ["agentMcp", "MCP servers"]]) {
@@ -35451,7 +35527,7 @@ function syncAgents(cfg, mapProvider, { record: record2, saveRecord, kept, attem
     wanted.add(name);
     attempt2(`agents/${name}`, () => {
       const text2 = renderAgent(cfg, categoryId, category, mapProvider);
-      if (fs17.existsSync(file) && !ownsAgentFile(name, record2.files) && fs17.readFileSync(file, "utf8") !== text2) {
+      if (fs16.existsSync(file) && !ownsAgentFile(name, record2.files) && fs16.readFileSync(file, "utf8") !== text2) {
         disown(name, `This file is yours or was edited by you, so Prism does not manage ${agent}. Delete it to let Prism write its own.`);
         return;
       }
@@ -35464,11 +35540,11 @@ function syncAgents(cfg, mapProvider, { record: record2, saveRecord, kept, attem
   for (const name of Object.keys(record2.files).filter((entry) => !wanted.has(entry))) {
     attempt2(`agents/${name}`, () => {
       const file = path19.join(agentsDir, name);
-      if (fs17.existsSync(file) && !ownsAgentFile(name, record2.files)) {
+      if (fs16.existsSync(file) && !ownsAgentFile(name, record2.files)) {
         disown(name, "You edited this file, so Prism kept it although its route is gone. Delete it if you no longer need it.");
         return;
       }
-      fs17.rmSync(file, { force: true });
+      fs16.rmSync(file, { force: true });
       delete record2.files[name];
     });
   }
@@ -35480,7 +35556,7 @@ function readRecord2() {
   const record2 = { copies: [], ...value };
   if (Array.isArray(record2.files)) {
     const owned = record2.files.filter((name) => ownsAgentFile(name, record2.files));
-    record2.files = Object.fromEntries(owned.map((name) => [name, hashText(fs17.readFileSync(path19.join(path19.dirname(agentRecordFile()), name), "utf8"))]));
+    record2.files = Object.fromEntries(owned.map((name) => [name, hashText(fs16.readFileSync(path19.join(path19.dirname(agentRecordFile()), name), "utf8"))]));
   }
   record2.files ??= {};
   return record2;
@@ -35507,7 +35583,7 @@ function syncPrismToOmp({ cfg, pluginRoot, log: log7, mapProvider = (provider) =
     const core = path19.join(pluginRoot, "core");
     const configFile = path19.join(agentDir, "config.yml");
     attempt2("mcp.json", () => syncServers(path19.join(agentDir, "mcp.json"), path19.join(core, "mcp-app", "dist", "server.mjs"), record2));
-    attempt2("skills/prism/SKILL.md", () => writeTextIfChanged(path19.join(agentDir, "skills", "prism", "SKILL.md"), fs17.readFileSync(path19.join(core, "skills", "prism", "SKILL.md"), "utf8")));
+    attempt2("skills/prism/SKILL.md", () => writeTextIfChanged(path19.join(agentDir, "skills", "prism", "SKILL.md"), fs16.readFileSync(path19.join(core, "skills", "prism", "SKILL.md"), "utf8")));
     attempt2("extensions/prism.js", () => {
       const extension = path19.join(core, "omp-extension", "prism.mjs").replace(/\\/g, "/");
       writeTextIfChanged(path19.join(agentDir, "extensions", "prism.js"), `export { default } from ${JSON.stringify(extension)};
@@ -35532,10 +35608,10 @@ function syncPrismToOmp({ cfg, pluginRoot, log: log7, mapProvider = (provider) =
 }
 
 // lib/watch.mjs
-import fs18 from "node:fs";
+import fs17 from "node:fs";
 import path20 from "node:path";
 var SEND_EVERY_MS = 1e3;
-var SETTLE_MS = 100;
+var SETTLE_MS2 = 100;
 var RETRY_MS = 2e3;
 var RECENT_MS = 5e3;
 var GROWTH_EVERY_MS = 1500;
@@ -35543,7 +35619,7 @@ var GROWTH_FOR_MS = 15 * 60 * 1e3;
 var STATE_AREAS = { "config.json": "config", "route-health.json": "config", "usage.jsonl": "runs" };
 function readStat(file) {
   try {
-    return fs18.statSync(file);
+    return fs17.statSync(file);
   } catch {
     return null;
   }
@@ -35556,7 +35632,7 @@ function watchFolder(dir, { recursive, accepts, onChange }) {
   let armedAt = 0;
   function arm() {
     try {
-      watcher = fs18.watch(dir, { recursive });
+      watcher = fs17.watch(dir, { recursive });
     } catch {
       return false;
     }
@@ -35589,7 +35665,7 @@ function watchFolder(dir, { recursive, accepts, onChange }) {
     return before === void 0 ? isRecent : before !== now;
   }
   function receive(kind, name) {
-    const folderGone = kind === "rename" && (path20.isAbsolute(name || "") || !fs18.existsSync(dir));
+    const folderGone = kind === "rename" && (path20.isAbsolute(name || "") || !fs17.existsSync(dir));
     if (folderGone) {
       waitForFolder();
       onChange("");
@@ -35635,7 +35711,7 @@ function createChangeFeed({ send: send2, describeProject, readConfig, onSettings
     if (muted)
       return;
     pending.add(area);
-    sendTimer ??= setTimeout(flush, Math.max(SETTLE_MS, sentAt + SEND_EVERY_MS - performance.now()));
+    sendTimer ??= setTimeout(flush, Math.max(SETTLE_MS2, sentAt + SEND_EVERY_MS - performance.now()));
   }
   const isWatched = (projectId) => projects.some(({ id }) => id === projectId);
   function stateChanged(name) {
@@ -35735,7 +35811,7 @@ function createChangeFeed({ send: send2, describeProject, readConfig, onSettings
 }
 
 // server.mjs
-import fs19 from "node:fs";
+import fs18 from "node:fs";
 import path23 from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { fileURLToPath } from "node:url";
@@ -37739,7 +37815,7 @@ var redact = (msg) => String(msg ?? "").replace(/(sk-ant-[A-Za-z0-9_-]{8,}|sk-[A
 function findPluginRoot() {
   let d = HERE;
   for (let i = 0; i < 6; i++) {
-    if (fs19.existsSync(path23.join(d, "plugin.toml")) || fs19.existsSync(path23.join(d, "plugin.json"))) return d;
+    if (fs18.existsSync(path23.join(d, "plugin.toml")) || fs18.existsSync(path23.join(d, "plugin.json"))) return d;
     const up = path23.dirname(d);
     if (up === d) break;
     d = up;
@@ -37771,7 +37847,7 @@ function isPluginDir(dir) {
 }
 function registerDirProject(dirHint) {
   const dir = path23.resolve(expandHome(dirHint));
-  if (!fs19.existsSync(dir) || !fs19.statSync(dir).isDirectory())
+  if (!fs18.existsSync(dir) || !fs18.statSync(dir).isDirectory())
     return "";
   const project = resolveProject(loadConfig(), dir);
   if (project.registered)
@@ -37853,7 +37929,7 @@ function vaultSnapshot(config2, { projectHint, scopedToProject = false, unlinked
     project: { id: proj.id, name: proj.name, workspacePath: proj.workspacePath, path: proj.path },
     path: proj.path,
     defaultPath: path23.join(defaultVaultsRoot(), proj.id),
-    exists: fs19.existsSync(proj.path),
+    exists: fs18.existsSync(proj.path),
     initialized: false,
     noteCount: 0,
     folderCount: 0,
@@ -38840,7 +38916,7 @@ if (!VAULT_ONLY) {
     const p = resolveProjectVault(cfg, project);
     const hint = project.trim();
     const known2 = listProjectVaults(cfg).some((x) => x.id === p.id) && (p.id === hint.toLowerCase() || p.name.toLowerCase() === hint.toLowerCase() || /[\\/]/.test(hint));
-    const isDir = /[\\/]/.test(hint) && fs19.existsSync(path23.resolve(expandHome(hint)));
+    const isDir = /[\\/]/.test(hint) && fs18.existsSync(path23.resolve(expandHome(hint)));
     if (!known2 && !isDir) bad(`Unknown project vault "${project}"`);
     updateConfig((c) => {
       registerProjectVault(c, { id: p.id, name: p.name, workspacePath: p.workspacePath, path: c.vault.projects[p.id]?.path || "" });
@@ -38856,7 +38932,7 @@ if (!VAULT_ONLY) {
   }, async ({ name, id, workspacePath, path: vp, importFrom, overwrite }, extra) => {
     if (id && !PROJECT_ID_RE.test(id.trim())) bad("id must match /^[a-z0-9][a-z0-9_-]{0,47}$/");
     const vpath2 = vp && vp.trim() ? path23.resolve(expandHome(vp)) : "";
-    if (vpath2 && fs19.existsSync(vpath2) && !fs19.statSync(vpath2).isDirectory()) bad("Vault path must be a folder");
+    if (vpath2 && fs18.existsSync(vpath2) && !fs18.statSync(vpath2).isDirectory()) bad("Vault path must be a folder");
     let rec;
     updateConfig((c) => {
       rec = registerProjectVault(c, { id: id?.trim(), name: name.trim(), workspacePath: workspacePath?.trim(), path: vpath2 });
@@ -38893,7 +38969,7 @@ if (!VAULT_ONLY) {
       next = c.vault.activeProject;
     });
     if (removed)
-      fs19.rmSync(proj.path, { recursive: true, force: true });
+      fs18.rmSync(proj.path, { recursive: true, force: true });
     vaultInited.delete(proj.path);
     return await done(`Removed project vault "${pid}"${removed ? " and deleted its files" : " (files kept)"}; active: ${next}.`, { deleted: pid, filesDeleted: removed });
   });
@@ -38904,7 +38980,7 @@ if (!VAULT_ONLY) {
   }, async ({ rootPath, project, path: p, initVault, cleanTemplates, importFrom, overwrite }) => {
     if (rootPath !== void 0) {
       const v = rootPath.trim() ? path23.resolve(expandHome(rootPath)) : "";
-      if (v && fs19.existsSync(v) && !fs19.statSync(v).isDirectory()) bad("Vaults root must be a folder");
+      if (v && fs18.existsSync(v) && !fs18.statSync(v).isDirectory()) bad("Vaults root must be a folder");
       updateConfig((c) => {
         c.vault.rootPath = v && v !== defaultVaultsRoot() ? v : "";
       });
@@ -38913,7 +38989,7 @@ if (!VAULT_ONLY) {
     const proj = resolveProjectVault(cfg0, project || cfg0.vault.activeProject);
     if (p !== void 0) {
       const v = p.trim() ? path23.resolve(expandHome(p)) : "";
-      if (v && fs19.existsSync(v) && !fs19.statSync(v).isDirectory()) bad("Vault path must be a folder");
+      if (v && fs18.existsSync(v) && !fs18.statSync(v).isDirectory()) bad("Vault path must be a folder");
       updateConfig((c) => {
         const r = registerProjectVault(c, { id: proj.id, name: proj.name, workspacePath: proj.workspacePath, setActive: false });
         r.path = v;
@@ -38961,7 +39037,7 @@ function listSystemDrives() {
   for (let code = 67; code <= 90; code++) {
     const root = `${String.fromCharCode(code)}:\\`;
     try {
-      if (fs20.existsSync(root))
+      if (fs19.existsSync(root))
         drives.push({ label: `${String.fromCharCode(code)}:`, path: root });
     } catch {
     }
@@ -38984,7 +39060,7 @@ function buildBreadcrumbs(dirPath) {
   return crumbs;
 }
 function browseFilesystem({ dir, projectDir, mustExist = false }) {
-  if (mustExist && !fs20.existsSync(dir))
+  if (mustExist && !fs19.existsSync(dir))
     throw new Error(`${dir} does not exist.`);
   const home = os5.homedir();
   const drives = listSystemDrives();
@@ -38996,7 +39072,7 @@ function browseFilesystem({ dir, projectDir, mustExist = false }) {
     try {
       const abs = path24.resolve(p);
       const key = abs.toLowerCase();
-      if (seenPlaces.has(key) || !fs20.statSync(abs).isDirectory())
+      if (seenPlaces.has(key) || !fs19.statSync(abs).isDirectory())
         return;
       seenPlaces.add(key);
       places.push({ label, path: abs });
@@ -39011,13 +39087,13 @@ function browseFilesystem({ dir, projectDir, mustExist = false }) {
   let target = String(dir || "").trim();
   if (target) {
     try {
-      const st = fs20.statSync(target);
+      const st = fs19.statSync(target);
       if (!st.isDirectory())
         target = path24.dirname(target);
     } catch {
       const parent = path24.dirname(target);
       try {
-        if (parent && fs20.statSync(parent).isDirectory())
+        if (parent && fs19.statSync(parent).isDirectory())
           target = parent;
         else
           target = "";
@@ -39027,7 +39103,7 @@ function browseFilesystem({ dir, projectDir, mustExist = false }) {
     }
   }
   if (!target)
-    target = projectDir && fs20.existsSync(projectDir) ? projectDir : home;
+    target = projectDir && fs19.existsSync(projectDir) ? projectDir : home;
   const absDir = path24.resolve(target);
   const parentCandidate = path24.dirname(absDir);
   const parentDir = parentCandidate && parentCandidate !== absDir ? parentCandidate : "";
@@ -39036,14 +39112,14 @@ function browseFilesystem({ dir, projectDir, mustExist = false }) {
   const files = [];
   let error2 = "";
   try {
-    const ents = fs20.readdirSync(absDir, { withFileTypes: true });
+    const ents = fs19.readdirSync(absDir, { withFileTypes: true });
     for (const e of ents) {
       const fullPath = path24.join(absDir, e.name);
       let isDir = e.isDirectory();
       let sizeBytes = 0;
       if (!isDir && e.isSymbolicLink()) {
         try {
-          const st = fs20.statSync(fullPath);
+          const st = fs19.statSync(fullPath);
           isDir = st.isDirectory();
           sizeBytes = st.size || 0;
         } catch {
@@ -39056,7 +39132,7 @@ function browseFilesystem({ dir, projectDir, mustExist = false }) {
         const ext = path24.extname(e.name).toLowerCase();
         const isBinary = BROWSE_BIN_EXTS.has(ext);
         try {
-          sizeBytes = fs20.statSync(fullPath).size || 0;
+          sizeBytes = fs19.statSync(fullPath).size || 0;
         } catch {
         }
         files.push({ name: e.name, path: fullPath, isDir: false, ext: ext.replace(/^\./, ""), isBinary, sizeBytes });

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { pause, withLock } from "../lib/files.mjs";
@@ -16,6 +17,7 @@ const runsFolder = path.join(home.state, "runs");
 const configFile = path.join(home.state, "config.json");
 const route = (model) => ({ provider: "mock", profile: "omp", model });
 const limitText = "429 You have hit your usage limit. Try again in 2 hours.";
+const realUptime = os.uptime;
 let repo = "";
 let repoCount = 0;
 
@@ -23,7 +25,10 @@ function config(settings = {}) {
     return { version: 5.2, settings: { autoFallback: true, ...settings }, vault: { activeProject: "somewhere-else", projects: { "somewhere-else": { name: "Somewhere else", workspacePath: path.join(home.work, "other") } } }, categories: { coding: { primary: route("atlas"), fallback: route("borealis"), effort: "deep" }, reading: { primary: route("mini"), fallback: null, effort: "fast" }, design: { primary: route(""), fallback: route("borealis"), effort: "fast" }, writing: { primary: null, fallback: null, effort: "deep" } }, mcps: { tracker: { id: "tracker", enabled: true, categories: [] } }, notes: [{ id: "tabs", title: "Tabs", scope: "global", enabled: true, content: "Never use tabs." }] };
 }
 
-before(() => installFakeOmp(home));
+before(() => {
+    installFakeOmp(home);
+    os.uptime = () => 24 * 60 * 60;
+});
 
 beforeEach(async () => {
     fs.rmSync(runsFolder, { recursive: true, force: true });
@@ -34,7 +39,10 @@ beforeEach(async () => {
     repo = createRepository(path.join(home.work, `shop-${++repoCount}`), { "cart.txt": "one\ntwo\nthree\n" });
 });
 
-after(() => removeHome(home));
+after(() => {
+    os.uptime = realUptime;
+    removeHome(home);
+});
 
 async function waitFor(check, label) {
     const deadline = Date.now() + 30000;

@@ -351,8 +351,8 @@ function migrateConfig(raw) {
 }
 
 function dropRetiredOmpServer() {
-    updateOmpMcpFile((servers) => {
-        delete servers['ida-pro-mcp'];
+    updateOmpMcpFile(({ mcpServers }) => {
+        delete mcpServers['ida-pro-mcp'];
     });
 }
 
@@ -395,7 +395,7 @@ function createOrMigrateConfig() {
     if (!value?.v3_5_migrated)
         attempt('local MCP scan failed', () => importScannedMcps(cfg));
 
-    if (state === 'ok' && !value.v5_2_migrated)
+    if (state === 'ok' && !value.v5_2_migrated && value.mcps?.['ida-pro-mcp'])
         attempt('retired MCP cleanup failed', dropRetiredOmpServer);
 
     return writeConfig(cfg);

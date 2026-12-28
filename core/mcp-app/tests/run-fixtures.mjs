@@ -16,7 +16,7 @@ export function isolateHome(label) {
         fs.mkdirSync(folder, { recursive: true });
     }
 
-    Object.assign(process.env, { USERPROFILE: folders.home, HOME: folders.home, APPDATA: folders.home, LOCALAPPDATA: folders.home, AI_ORCHESTRATOR_HOME: folders.state, PI_CODING_AGENT_DIR: folders.agent });
+    Object.assign(process.env, { USERPROFILE: folders.home, HOME: folders.home, APPDATA: folders.home, LOCALAPPDATA: folders.home, AI_ORCHESTRATOR_HOME: folders.state, PI_CODING_AGENT_DIR: folders.agent, AGY_BIN: path.join(base, "no-agy") });
     for (const name of ["AI_ORCHESTRATOR_VAULT", "AI_ORCHESTRATOR_PROJECT", "AI_ORCHESTRATOR_VAULTS_ROOT", "PRISM_WORKER"]) {
         delete process.env[name];
     }

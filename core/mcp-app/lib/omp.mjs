@@ -136,8 +136,12 @@ function findAgyBinary({ fresh = false } = {}) {
     if (!fresh && agyBinCache.at && Date.now() - agyBinCache.at < 60000)
         return agyBinCache.path;
 
-    let found = findProgram('agy');
-    if (!found) {
+    const chosen = process.env.AGY_BIN;
+    let found = chosen ? null : findProgram('agy');
+    if (chosen && fs.statSync(chosen, { throwIfNoEntry: false })?.isFile())
+        found = chosen;
+
+    if (!found && !chosen) {
         const home = os.homedir();
         const candidates = IS_WIN
             ? [

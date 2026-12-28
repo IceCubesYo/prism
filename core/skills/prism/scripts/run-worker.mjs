@@ -4,7 +4,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { pathToFileURL } from "node:url";
-import { THINK_MAP, HEARTBEAT_MS, activeLimits, clearLimited, createWorktree, findProgram, finishWorktree, indexSessions, isLimitError, killTree, markLimited, notesForRoute, ompAgentDir, ompServerName, orderCandidates, parseLimitReset, patchFile, plainError, programCommand, projectVaultDir, promptFile, pruneRuns, readJson, readJsonState, readOmpServerNames, recordFile, renderNotes, resolveProject, savePrompt, sessionsDir, shortError, slugifyProject, stateDir, STORED_PROMPT_CHARS, systemPromptFile, withLock, writeFileAtomic, writeJsonAtomic } from "../../../mcp-app/dist/shared.mjs";
+import { THINK_MAP, HEARTBEAT_MS, activeLimits, clearLimited, createWorktree, findProgram, finishWorktree, indexSessions, isLimitError, killTree, markLimited, notesForRoute, ompAgentDir, ompServerName, orderCandidates, parseLimitReset, patchFile, plainError, programCommand, projectVaultDir, promptFile, pruneRuns, readJson, readJsonState, readOmpServerNames, recordFile, renderNotes, resolveProject, savePrompt, sessionsDir, shortError, slugifyProject, stateDir, STORED_PROMPT_CHARS, systemPromptFile, updateSharedFile, withLock, writeFileAtomic, writeJsonAtomic } from "../../../mcp-app/dist/shared.mjs";
 
 export const VERSION = "0.2.1";
 
@@ -951,10 +951,9 @@ function writeVaultNote(vault, file, rel, header, body) {
     const stamp = new Date().toISOString();
     const title = path.basename(rel, path.extname(rel));
     const section = `## ${stamp}\n\n\`${header}\`\n\n${body.trim()}\n`;
-    withLock(path.resolve(vault), () => {
-        const previous = fs.existsSync(file) ? `${fs.readFileSync(file, "utf8")}\n\n` : `---\ntitle: ${title}\ntype: worker-output\nupdated: ${stamp.slice(0, 10)}\ntags:\n  - prism/worker\n---\n\n# ${title}\n\n`;
-        writeFileAtomic(file, `${previous}${section}`);
-    }, { timeoutMs: 10000 });
+    const head = `---\ntitle: ${title}\ntype: worker-output\nupdated: ${stamp.slice(0, 10)}\ntags:\n  - prism/worker\n---\n\n# ${title}\n\n`;
+    const append = (bytes) => (bytes ? Buffer.concat([bytes, Buffer.from(`\n\n${section}`)]) : `${head}${section}`);
+    withLock(path.resolve(vault), () => updateSharedFile(file, append), { timeoutMs: 10000 });
 }
 
 function readStdinAll() {
@@ -1188,8 +1187,8 @@ export async function main(argv) {
 
     const resolved = resolveCandidates(cfg, categoryId, { provider: a.provider, model: a.model, effort: a.effort });
     if (resolved.error) {
-        tracker.finish("error", { errorReason: resolved.error });
         logRun({ status: "error", errorReason: resolved.error });
+        tracker.finish("error", { errorReason: resolved.error });
         printError(categoryId, resolved.error);
         return 2;
     }
@@ -1249,7 +1248,6 @@ export async function main(argv) {
     const errorReason = ok ? null : describeFailure(finalRes);
     const status = ok ? "ok" : ["timeout", "stopped"].includes(finalRes.errorKind) ? finalRes.errorKind : "error";
     const fallbackUsed = shown !== candidates[0];
-    tracker.finish(status, { tokens: { in: usage.in, cache: usage.cache, out: usage.out }, costUsd: usage.costUsd, errorReason, outputText: ok ? finalRes.text : finalRes.text || errorReason });
     logRun({
         provider: shown.provider,
         model: shown.model,
@@ -1266,6 +1264,7 @@ export async function main(argv) {
         abandoned: attempts.slice(0, -1).map(({ candidate, res }) => ({ selector: candidate.selector, limitHit: res.errorKind === "limit" })),
         mcps: attachedIds,
     });
+    tracker.finish(status, { tokens: { in: usage.in, cache: usage.cache, out: usage.out }, costUsd: usage.costUsd, errorReason, outputText: ok ? finalRes.text : finalRes.text || errorReason });
     if (a["raw-json"]) {
         process.stdout.write(`${finalRes.raw || JSON.stringify({ ok, error: finalRes.errorMsg })}\n`);
         return ok ? 0 : 1;

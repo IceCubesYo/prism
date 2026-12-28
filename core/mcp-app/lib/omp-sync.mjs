@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { isMap, isPair, isScalar, parseDocument } from "yaml";
 import { BUILTIN_CATEGORY_TO_AGENT, EXTRA_CATEGORY_TO_AGENT, SPECIALIST_SPECS, agentNameForCategory, agentRecordFile, ownsAgentFile, routeCandidates, thinkingLevel } from "./agents.mjs";
-import { hashText, keepCopy, ompAgentDir, readJsonState, withLock, writeFileAtomic, writeTextIfChanged } from "./files.mjs";
-import { readUserJson, rewriteUserJson } from "./json-style.mjs";
+import { hashText, ompAgentDir, readJsonState, updateSharedFile, withLock, writeTextIfChanged } from "./files.mjs";
+import { updateUserJson } from "./json-style.mjs";
 
 const RULES_START = "<!-- prism:start -->";
 const RULES_END = "<!-- prism:end -->";
@@ -68,17 +68,11 @@ function isRecord(value) {
     return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-function readBytes(file) {
-    return fs.existsSync(file) ? fs.readFileSync(file).toString("latin1") : "";
-}
-
-function firstCopy(file, record) {
+function updateUserFile(update, file, record, change, options) {
     const name = path.basename(file);
-    if (record.copies.includes(name))
-        return;
-
-    keepCopy(file, "before-prism");
-    record.copies.push(name);
+    const isFirst = !record.copies.includes(name);
+    if (update(file, change, { ...options, copyLabel: isFirst ? "before-prism" : "" }) && isFirst)
+        record.copies.push(name);
 }
 
 function nodeCommand() {
@@ -90,8 +84,7 @@ function nodeCommand() {
 }
 
 function syncServers(file, serverPath, record) {
-    withLock(file, () => {
-        const { state, value, error } = readUserJson(file);
+    withLock(file, () => updateUserFile(updateUserJson, file, record, ({ state, value, error }) => {
         if (state === "unreadable")
             throw new Error(`The file could not be read, so Prism left it alone. Fix it and reopen Prism. (${error})`);
 
@@ -105,12 +98,8 @@ function syncServers(file, serverPath, record) {
         delete servers["prism-vault"];
         servers.prism = { ...servers.prism, command: nodeCommand(), args: [serverPath, "--vault-only"] };
         config.mcpServers = servers;
-        if (JSON.stringify(config) === before)
-            return;
-
-        firstCopy(file, record);
-        rewriteUserJson(file, config, { mode: fs.existsSync(file) ? undefined : 0o600 });
-    });
+        return JSON.stringify(config) === before ? undefined : config;
+    }, { newMode: 0o600 }));
 }
 
 function lastRulesEnd(text, from, lastLines) {
@@ -148,13 +137,12 @@ function mergeRules(current, rules) {
 function syncRules(file, source, record, kept) {
     const rules = Buffer.from(fs.readFileSync(source, "utf8").replace(/\r\n/g, "\n").trim(), "utf8").toString("latin1");
     withLock(file, () => {
-        const current = readBytes(file);
-        const next = mergeRules(current, rules);
-        if (next !== current) {
-            firstCopy(file, record);
-            writeFileAtomic(file, Buffer.from(next, "latin1"), { followLink: true });
-        }
-
+        let next = "";
+        updateUserFile(updateSharedFile, file, record, (bytes) => {
+            const current = bytes?.toString("latin1") ?? "";
+            next = mergeRules(current, rules);
+            return next === current ? undefined : Buffer.from(next, "latin1");
+        }, { followLink: true });
         if (next.replace(RULES_BLOCK, "").includes(RULES_HEADING))
             kept.push({ target: "AGENTS.md", detail: "An edited copy of older Prism rules is still in this file, outside Prism's own block. Delete it if you no longer need it." });
     });
@@ -257,12 +245,12 @@ function removeSettings(text, signature) {
 }
 
 function cleanConfig(file, record) {
-    const current = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-    const next = removeSettings(current, JSON.parse(record.configSig));
-    if (next !== current) {
-        firstCopy(file, record);
-        writeFileAtomic(file, next, { followLink: true });
-    }
+    const signature = JSON.parse(record.configSig);
+    updateUserFile(updateSharedFile, file, record, (bytes) => {
+        const current = bytes?.toString("utf8") ?? "";
+        const next = removeSettings(current, signature);
+        return next === current ? undefined : next;
+    }, { followLink: true });
 }
 
 function reportUserSettings(file, cfg, kept) {

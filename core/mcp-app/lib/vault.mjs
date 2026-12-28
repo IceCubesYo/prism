@@ -3,7 +3,7 @@
 // Node >= 18 built-ins only. NOTE: stdout is the JSON-RPC channel — never print to it (log to stderr only).
 import fs from 'node:fs';
 import path from 'node:path';
-import { stateDir, expandHome, hashText, readJson, readText, renameWhenFree, withLock, writeFileAtomic, writeJsonAtomic } from './files.mjs';
+import { stateDir, expandHome, hashText, readJson, readText, renameWhenFree, updateSharedFile, withLock, writeFileAtomic, writeJsonAtomic } from './files.mjs';
 import { PROJECT_ID_RE, slugifyProject, normalizeWorkspacePath, resolveVaultsRoot, projectVaultDir, resolveProject } from './projects.mjs';
 
 const log = (...a) => console.error('[ai-hub:vault]', ...a);
@@ -947,8 +947,7 @@ export class VaultConflict extends Error {
     }
 }
 
-function readNoteText(rel, abs) {
-    const bytes = fs.readFileSync(abs);
+function decodeNote(rel, bytes) {
     const raw = bytes.toString('utf8');
     if (raw.includes('\uFFFD') && !Buffer.from(raw).equals(bytes))
         throw new Error(`${rel} is not saved as UTF-8, so editing it here would damage it. Convert the file to UTF-8 first.`);
@@ -956,10 +955,6 @@ function readNoteText(rel, abs) {
     return raw;
 }
 
-function atomicWrite(abs, content) {
-  writeFileAtomic(abs, content, { sync: true });
-  invalidate(abs);
-}
 const checkContent = (c) => {
   if (typeof c !== 'string') throw new Error('Content must be a string');
   if (Buffer.byteLength(c) > MAX_NOTE_BYTES) throw new Error('Note is too large (5 MiB max)');
@@ -968,14 +963,15 @@ const isFile = (abs) => { try { return fs.statSync(abs).isFile(); } catch { retu
 
 export function writeVaultNote(vaultRoot, relPath, content, { overwrite = true, baseVersion } = {}) {
     checkContent(content);
-    return withVaultLock(vaultRoot, () => {
+    const save = () => {
         const { rel, abs } = resolveSafePath(vaultRoot, relPath);
         const existed = fs.existsSync(abs);
         if (existed && !isFile(abs))
             throw new Error(`Not a note file: ${rel}`);
 
+        const current = existed ? fs.readFileSync(abs) : null;
         if (baseVersion !== undefined) {
-            const version = existed ? hashText(readNoteText(rel, abs)) : '';
+            const version = existed ? hashText(decodeNote(rel, current)) : '';
             if (version !== baseVersion)
                 throw new VaultConflict(rel, version);
         } else if (existed && !overwrite)
@@ -984,21 +980,31 @@ export function writeVaultNote(vaultRoot, relPath, content, { overwrite = true, 
         if (!existed)
             assertPortableName(rel);
 
-        atomicWrite(abs, content);
+        const mustMatch = baseVersion !== undefined || !overwrite;
+        if (!writeFileAtomic(abs, content, { sync: true, replaces: mustMatch ? current : undefined }))
+            return save();
+
+        invalidate(abs);
         return { path: rel, created: !existed, sizeBytes: Buffer.byteLength(content), version: hashText(content) };
-    });
+    };
+    return withVaultLock(vaultRoot, save);
 }
 
 function editVaultNote(vaultRoot, relPath, change) {
     return withVaultLock(vaultRoot, () => {
         const { rel, abs } = resolveSafePath(vaultRoot, relPath);
-        const existed = isFile(abs);
-        if (!existed)
+        if (!isFile(abs))
             assertPortableName(rel);
-        const next = change(existed ? readNoteText(rel, abs) : null, rel);
-        checkContent(next);
-        atomicWrite(abs, next);
-        return { path: rel, created: !existed, sizeBytes: Buffer.byteLength(next), version: hashText(next) };
+
+        let result = null;
+        updateSharedFile(abs, (bytes) => {
+            const next = change(bytes && decodeNote(rel, bytes), rel);
+            checkContent(next);
+            result = { path: rel, created: !bytes, sizeBytes: Buffer.byteLength(next), version: hashText(next) };
+            return next;
+        }, { sync: true });
+        invalidate(abs);
+        return result;
     });
 }
 
@@ -1152,11 +1158,15 @@ function moveVaultNote(vaultRoot, oldPath, newPath, { updateLinks = true } = {})
     const rel = n.path === from.rel ? to.rel : n.path;
     const abs = path.join(s.root, ...rel.split('/'));
     try {
-      const raw = readNoteText(rel, abs);
-      const wiki = rewriteWikilinks(raw, mapTarget);
-      const md = rewriteMdLinks(wiki.text, (t) => resolveFileLink({ target: t }, n.folder, s.byPath, s.resolve) === from.rel ? path.posix.relative(folderOf(rel), to.rel) : null);
-      const r = { text: md.text, changed: wiki.changed + md.changed };
-      if (r.changed) { atomicWrite(abs, r.text); updatedFiles.push(rel); updatedLinks += r.changed; }
+      let changed = 0;
+      updateSharedFile(abs, (bytes) => {
+        if (!bytes) throw new Error('the note is gone');
+        const wiki = rewriteWikilinks(decodeNote(rel, bytes), mapTarget);
+        const md = rewriteMdLinks(wiki.text, (t) => resolveFileLink({ target: t }, n.folder, s.byPath, s.resolve) === from.rel ? path.posix.relative(folderOf(rel), to.rel) : null);
+        changed = wiki.changed + md.changed;
+        return changed ? md.text : undefined;
+      }, { sync: true });
+      if (changed) { invalidate(abs); updatedFiles.push(rel); updatedLinks += changed; }
     } catch (e) { log('link update failed for', rel, e?.message); }
   }
   return { from: from.rel, to: to.rel, updatedFiles, updatedLinks };

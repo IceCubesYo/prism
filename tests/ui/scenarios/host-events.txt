@@ -1,5 +1,6 @@
 # seed: demo
 # ui: host-probe
+# slow: restart engine 3000
 # answer: ai_hub_launch_run {"runId":"run-seed-ok"}
 # answer: ai_hub_retry_run {"result":{"run":{"id":"run-seed-failed","runId":"run-seed-failed"}}}
 plugins run plugin.prism.open

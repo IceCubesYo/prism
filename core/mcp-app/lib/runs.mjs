@@ -223,7 +223,7 @@ function logStoppedRun(run, cfg) {
     if (cfg.settings.logUsage === false)
         return;
 
-    appendUsageEntry({ category: run.category, provider: run.provider, profile: run.profile, model: run.model, executionMode: "omp", status: "stopped", durationMs: run.durationMs, inputTokens: run.tokens?.in || 0, cacheReadTokens: run.tokens?.cache || 0, outputTokens: run.tokens?.out || 0, costUsd: run.costUsd || 0, sessionId: run.sessionId, limitHit: false, abandoned: [], fallbackUsed: run.fallbackUsed === true, mcps: run.mcps || [], promptPreview: clipText(run.promptPreview, 120) });
+    appendUsageEntry({ project: run.project, category: run.category, provider: run.provider, profile: run.profile, model: run.model, executionMode: "omp", status: "stopped", durationMs: run.durationMs, inputTokens: run.tokens?.in || 0, cacheReadTokens: run.tokens?.cache || 0, outputTokens: run.tokens?.out || 0, costUsd: run.costUsd || 0, sessionId: run.sessionId, limitHit: false, abandoned: [], fallbackUsed: run.fallbackUsed === true, mcps: run.mcps || [], promptPreview: clipText(run.promptPreview, 120) });
 }
 
 async function isStillOurs(id) {

@@ -14,7 +14,7 @@ import {
   PROVIDER_IDS, CATEGORY_RE, EFFORTS,
   loadConfig, updateConfig, restoreConfig, configStatus, onConfigSaved, mapSyncProvider, registerProjectVault,
   resolveCategoryRoute,
-  CATEGORY_GROUPS, normalizeSettings, classifyTaskCategory, readUsageRows, readUsageSummary, clearUsageLog,
+  CATEGORY_GROUPS, normalizeSettings, classifyTaskCategory, readUsageRows, readUsageSummary, recentUsage, clearUsageLog,
   sameModel,
   NOTE_ID_RE, upsertNote, deleteNote, setNoteEnabled, mirrorNotesToVault,
   MCP_GALLERY, MCP_ID_RE, ENV_KEY_RE, normalizeMcp, probeMcpHealth, adoptOmpServers,
@@ -214,7 +214,7 @@ async function buildSnapshot({ projectHint, scopedToProject = false, unlinkedCon
     ompSync: syncReport(config),
     settings: config.settings,
     notes: config.notes.map((note) => ({ ...note, reaches: noteReach(note, config) })),
-    usage: readUsageSummary(50, providers, usageRows),
+    usage: { ...readUsageSummary(providers, usageRows), recent: recentUsage(vault.activeProject, 50, usageRows) },
     runsSummary: (() => {
       if (unlinkedConversation) return emptyRuns();
       try { const r = listRuns({ project: vault.activeProject, limit: 40 }); return { activeCount: r.activeCount, counts: r.counts, swarms: r.swarms.slice(0, 15), runs: r.runs.slice(0, 40) }; } catch (e) { log('runs scan failed:', e?.message); return emptyRuns(); }
@@ -543,13 +543,13 @@ server.registerTool('ai_hub_update_settings', {
 // 21 ------------------------------------------------------------------------
 server.registerTool('ai_hub_get_usage', {
   title: 'Usage analytics',
-  description: 'Summarise the worker usage log (~/.ai-orchestrator/usage.jsonl): runs, success rate, tokens, per-provider/category stats and recent runs.',
-  inputSchema: { limit: z.number().int().min(1).max(500).optional().describe('Recent runs to include (default 30)') },
+  description: 'Summarise the usage log of all projects: runs, success rate, tokens and per-provider/category stats, plus the recent runs of this project.',
+  inputSchema: { limit: z.number().int().min(1).max(500).optional().describe('Recent runs to include (default 50)'), project: z.string().optional() },
   annotations: { readOnlyHint: true },
   _meta: BOTH,
-}, guarded(async ({ limit }) => {
-  const snap = await buildSnapshot();
-  const usage = readUsageSummary(limit ?? 50, snap.providers);
+}, guarded(async ({ limit, project }, extra) => {
+  const snap = await buildSnapshot(resolveScopedContext(extra, project));
+  const usage = { ...snap.usage, recent: recentUsage(snap.vault.activeProject, limit) };
   const text = `Usage: ${usage.totalRuns} runs, ${usage.successRate}% ok, avg ${usage.avgDurationMs} ms, tokens in/cache/out ${usage.totalInputTokens}/${usage.totalCacheReadTokens}/${usage.totalOutputTokens}, ${usage.fallbackRuns} via fallback, ${usage.deniedRuns} denied, $${usage.totalCostUsd.toFixed(4)} cost, ${usage.byAccount.length} signed-in AI(s).`;
   return ok(text, { ...snap, usage });
 }));

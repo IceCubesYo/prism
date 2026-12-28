@@ -3,3 +3,5 @@ check-module windows
 check-module rpc
 check-module clock
 check-module answers
+check-module projects
+check-module window

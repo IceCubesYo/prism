@@ -27,6 +27,8 @@ Prism separates what belongs to one project from what is shared:
 | **This Project** | **Swarm** (3D, cards, table, run details) · **Vault** (documents and link graph) | `~/.ai-orchestrator/vaults/<project>/`, `~/.ai-orchestrator/runs/` |
 | **Global** *(shared across every project)* | **Providers** · **Routing** · **Disassembler** · **MCPs** · **Notes** · **Usage** · **Settings** · **Share** | `~/.ai-orchestrator/config.json` |
 
+Each Prism pane belongs to one project, the one of its tab. Agents in other Tern panes, runs, documents, recently opened binaries and the list of recent runs are shown only in the project they belong to, also in the sidebar and the widget. The totals in **Usage** cover all projects. So does the list of open disassembler databases, because OMP shares them.
+
 ---
 
 ## Highlights

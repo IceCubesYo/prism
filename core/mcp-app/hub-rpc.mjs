@@ -12,6 +12,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { configStatus, loadConfig, mapSyncProvider, secureStateFolder } from './lib/store.mjs';
 import { onMcpHealthChanged } from './lib/mcps.mjs';
+import { resolveProject } from './lib/projects.mjs';
 import { buildOmpSnapshot, onOmpChanged, probeOmpIfStale, scanWorkspaceBinaries } from './lib/omp.mjs';
 import { READING_VIEW, buildVaultGraph, indexVault, readVaultNote, writeVaultNote } from './lib/vault.mjs';
 import { listRuns, getRunDetail } from './lib/runs.mjs';
@@ -352,6 +353,10 @@ const operations = {
         return { projectName: project.name, ...indexVault(root) };
     },
     watch: watchProjects,
+    project_ids: ({ folders }) => {
+        const cfg = loadConfig();
+        return Object.fromEntries(folders.map((folder) => [folder, resolveProject(cfg, folder).id]));
+    },
     scan_disasm_dir: ({ dir = '' }) => ({ dir: dir.trim(), binaries: scanWorkspaceBinaries(dir.trim(), 40) }),
     browse_fs: browseFilesystem,
     ...runOps,

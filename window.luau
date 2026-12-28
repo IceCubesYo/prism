@@ -33,10 +33,12 @@ local MAX_PAUSE_MS = 30000
 
 local sidebarOpen = false
 local widgetTab = "project"
-local lastProject = ""
+local lastProject = "general"
 local lastSummary: any = {}
 local lastEngine: any = { state = "starting" }
 local lastAgents: { any } = {}
+local ownAgentPanes: { number } = {}
+local hubProjects: { [string]: string } = {}
 local lastDisasmBackend = "auto"
 local lastSidebarText = ""
 local lastPaneByTab: { [number]: number } = {}
@@ -76,7 +78,7 @@ end
 local function findProjectRoot(cwd: string): string
     local norm = normalizeSep(cwd)
     local home = string.lower(homeDir())
-    if norm == "" or norm == "~" or string.lower(norm) == home then
+    if norm == "" or norm == "~" or string.find(norm, "^%a:$") or string.lower(norm) == home then
         return "general"
     end
 
@@ -164,8 +166,25 @@ local function focusedCwd(cx: WindowCx): string
 end
 
 local function currentProject(cx: WindowCx): string
+    local ownProject = hubProjects[tostring(cx.session:focused())]
+    if ownProject then
+        return ownProject
+    end
+
     local project = resolveProjectRoot(focusedCwd(cx))
-    return if project ~= "" then project else lastProject
+    if project ~= "" then
+        return project
+    end
+
+    local tab = activeTab(cx)
+    for _, pane in cx.session:panes() do
+        local hubProject = hubProjects[tostring(pane.pane)]
+        if hubProject and tab and pane.tab == tab then
+            return hubProject
+        end
+    end
+
+    return lastProject
 end
 
 local function firstChord(chords: { string }): string
@@ -302,17 +321,20 @@ local function collectTernAgents(cx: WindowCx): { any }
     end
 
     local rows: { any } = {}
+    local names: { string } = {}
     local counts: { [string]: number } = {}
     for _, agent in cx.agents:list() do
         if not string.find(string.lower(agent.command or ""), " login", 1, true) then
             local pane = paneById[agent.pane]
             local tab = if pane and pane.tab then tabById[pane.tab] else nil
             local command = shortAgentName(agent.command or "omp")
-            local cwd = agent.cwd or ""
+            local cwd = if agent.cwd ~= "" or not pane then agent.cwd else pane.cwd or ""
             local tabName = if tab and tab.name then tab.name else ""
             local paneTitle = if pane then pane.title else ""
             local label = resolveAgentLabel(tabName, paneTitle, if tab then tab.title else "", cwd, command, agent.pane)
-            counts[label] = (counts[label] or 0) + 1
+            local name = resolveProjectRoot(cwd) .. "\n" .. label
+            counts[name] = (counts[name] or 0) + 1
+            table.insert(names, name)
             table.insert(rows, {
                 pane = agent.pane,
                 command = command,
@@ -330,15 +352,26 @@ local function collectTernAgents(cx: WindowCx): { any }
     end
 
     local numbers: { [string]: number } = {}
-    for _, row in rows do
-        local label = row.label
-        if counts[label] > 1 then
-            numbers[label] = (numbers[label] or 0) + 1
-            row.label = label .. " (" .. tostring(numbers[label]) .. ")"
+    for index, row in rows do
+        local name = names[index]
+        if counts[name] > 1 then
+            numbers[name] = (numbers[name] or 0) + 1
+            row.label ..= " (" .. tostring(numbers[name]) .. ")"
         end
     end
 
     return rows
+end
+
+local function projectAgents(): { any }
+    local found: { any } = {}
+    for _, agent in lastAgents do
+        if table.find(ownAgentPanes, agent.pane) then
+            table.insert(found, agent)
+        end
+    end
+
+    return found
 end
 
 local disasmPrefix = "disassembler"
@@ -444,7 +477,7 @@ local function summaryForSidebar(): { [string]: any }
         model[key] = value
     end
 
-    model.ternAgents = lastAgents
+    model.ternAgents = projectAgents()
     model.engine = lastEngine
     return model
 end
@@ -466,11 +499,10 @@ local function syncWindow(cx: WindowCx)
     lastProject = currentProject(cx)
     lastAgents = collectTernAgents(cx)
     local panes = collectPaneMeta(cx)
-    local sections: { [string]: any } = { project = lastProject, panes = panes }
+    local sections: { [string]: any } = { project = lastProject, panes = panes, agents = lastAgents }
     if next(panes) ~= nil then
         local disasmSettings = collectTernDisasm(cx)
         lastDisasmBackend = tostring(disasmSettings.backend or "auto")
-        sections.agents = lastAgents
         sections.keybinds = collectKeybinds(cx)
         sections.disasm = disasmSettings
     end
@@ -484,9 +516,7 @@ local function syncWindow(cx: WindowCx)
         end
     end
 
-    local agentsText = tern.json.encode(lastAgents)
-    if sentText.widgetAgents ~= agentsText then
-        sentText.widgetAgents = agentsText
+    if update.agents then
         updateSidebar()
         tern.chrome.refresh()
     end
@@ -523,12 +553,14 @@ local function scheduleSync(delay: number)
     end)
 end
 
-local function findHubForTab(cx: WindowCx, tab: number?): (number?, boolean)
+local function findHubForTab(cx: WindowCx, tab: number?, project: string): (number?, boolean)
     local parked: number? = nil
     for _, pane in cx.session:panes() do
         if isHubPane(pane) then
             if pane.parked == true then
-                parked = parked or pane.pane
+                if hubProjects[tostring(pane.pane)] == project then
+                    parked = parked or pane.pane
+                end
             elseif tab ~= nil and pane.tab == tab then
                 return pane.pane, false
             end
@@ -540,7 +572,7 @@ end
 
 local function openNativeHub(cx: WindowCx, tab: string, how: How?, notePath: string?, project: string?)
     local target = project or currentProject(cx)
-    local existing, isParked = findHubForTab(cx, activeTab(cx))
+    local existing, isParked = findHubForTab(cx, activeTab(cx), target)
     if existing and (how == nil or how == "beside") then
         if isParked then
             cx.layout:unpark(existing)
@@ -579,8 +611,9 @@ local function retryEngine(cx: WindowCx)
 end
 
 local function runQuickAgent(cx: WindowCx)
-    local cwd = focusedCwd(cx)
     local project = currentProject(cx)
+    local folder = focusedCwd(cx)
+    local cwd = if folder ~= "" and resolveProjectRoot(folder) == project then folder else nil
     cx:prompt({
         placeholder = "What should the agent do?",
         icon = "prism",
@@ -591,7 +624,7 @@ local function runQuickAgent(cx: WindowCx)
         end
 
         cx2:toast("info", "Starting agent", text)
-        cx2.hosts:send(nil, { action = "quick_run", prompt = text, category = "auto", project = project, cwd = if cwd ~= "" then cwd else nil }, { timeout_ms = 150000 }):next(function(answer, err, cx3)
+        cx2.hosts:send(nil, { action = "quick_run", prompt = text, category = "auto", project = project, cwd = cwd }, { timeout_ms = 150000 }):next(function(answer, err, cx3)
             if not cx3 then
                 return
             end
@@ -1032,10 +1065,16 @@ end
 local function applyStatus(answer: any)
     statusVersion = answer.version
     local status = answer.status
+    if tern.json.encode(status.hubs) ~= tern.json.encode(hubProjects) then
+        hubProjects = status.hubs
+        scheduleSync(0)
+    end
+
     if status.project ~= lastProject then
         return
     end
 
+    ownAgentPanes = status.agentPanes
     lastEngine = status.engine
     lastSummary = if type(status.summary) == "table" then status.summary else {}
     updateSidebar()
@@ -1193,8 +1232,9 @@ local function projectCard(card: { WidgetCardRow })
     end
 
     table.insert(card, { id = "vault", label = "Vault", text = plural(lastSummary.noteCount, "doc", "docs"), actions = { { id = "vault", label = "Open" }, { id = "quick_vault", label = "Search" } } })
-    if #lastAgents > 0 then
-        table.insert(card, { id = "agents", label = "Panes", text = plural(#lastAgents, "agent pane", "agent panes"), tone = "ok", actions = { { id = "focus_agent", label = "Focus" } } })
+    local agentCount = #projectAgents()
+    if agentCount > 0 then
+        table.insert(card, { id = "agents", label = "Panes", text = plural(agentCount, "agent pane", "agent panes"), tone = "ok", actions = { { id = "focus_agent", label = "Focus" } } })
     end
 
     table.insert(card, { id = "quick", label = "Quick", text = "", actions = { { id = "quick_run", label = "Run agent" }, { id = "usage", label = "Usage" }, { id = "sidebar", label = "Sidebar" } } })
@@ -1278,8 +1318,9 @@ tern.on("widget_action", function(ev, cx)
     elseif ev.act == "engine_retry" then
         retryEngine(cx)
     elseif ev.act == "focus_agent" then
-        if lastAgents[1] then
-            cx.layout:focus(lastAgents[1].pane)
+        local agent = projectAgents()[1]
+        if agent then
+            cx.layout:focus(agent.pane)
         end
     else
         openNativeHub(cx, ev.act, "beside")

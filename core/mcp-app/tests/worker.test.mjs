@@ -110,7 +110,7 @@ test("a limited model is remembered, left behind, and skipped next time", async 
     assert.deepEqual([first.status, first.model, first.fallbackUsed], ["ok", "borealis", true]);
     assert.deepEqual(first.fallbackFrom, [{ selector: "mock/atlas", reason: "Usage limit reached, try again in 2 hours." }]);
     const [row] = usageRows();
-    assert.deepEqual([row.model, row.status, row.limitHit, row.abandoned], ["borealis", "ok", false, [{ selector: "mock/atlas", limitHit: true }]]);
+    assert.deepEqual([row.project, row.model, row.status, row.limitHit, row.abandoned], [first.project, "borealis", "ok", false, [{ selector: "mock/atlas", limitHit: true }]]);
     const { limits } = JSON.parse(fs.readFileSync(path.join(home.state, "route-health.json"), "utf8"));
     assert.ok(limits["mock/atlas"].until > Date.now() + 100 * 60000);
     const second = await finished(launchWorkerRun(pluginRoot, { prompt: "Go", category: "coding", cwd: repo }).runId);
@@ -205,7 +205,7 @@ test("stopping a run ends every process, keeps what it changed, and leaves no wo
     assert.deepEqual([isPidAlive(pid), isPidAlive(call.pid)], [false, false]);
     assertNoLeftovers(assert, repo, home.state);
     assert.equal(fs.readFileSync(path.join(repo, "cart.txt"), "utf8"), "one\ntwo\nthree\n");
-    assert.deepEqual(usageRows().map((row) => row.status), ["stopped"]);
+    assert.deepEqual(usageRows().map((row) => [row.status, row.project]), [["stopped", getRunDetail(runId).project]]);
 });
 
 test("a timeout ends the whole process tree and is recorded as one", async () => {

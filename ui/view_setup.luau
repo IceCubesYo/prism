@@ -313,9 +313,9 @@ local function builtinCounts(snap: any): (number, number)
     return filled, total
 end
 
-local function runCount(snap: any): number
+local function hasRunAgents(snap: any): boolean
     local runs = snap.runsSummary and snap.runsSummary.runs
-    return if type(runs) == "table" then #runs else 0
+    return (type(runs) == "table" and #runs > 0) or (tonumber(snap.usage and snap.usage.totalRuns) or 0) > 0
 end
 
 local function providerStep(snap: any, actions: any): Step
@@ -349,7 +349,7 @@ local function routesStep(st: any, snap: any, actions: any): Step
         id = "routes",
         title = "Choose models",
         detail = detail,
-        done = complete or (filled > 0 and runCount(snap) > 0),
+        done = complete or (filled > 0 and hasRunAgents(snap)),
         loading = false,
         buttons = {
             { key = "setup-fill", label = "Use one model for all", tone = "primary", onClick = function(u) M.openFillRoutes(u, st, snap, actions) end },
@@ -363,7 +363,7 @@ local function firstRunStep(st: any, snap: any, actions: any): Step
         id = "run",
         title = "Run the first agent",
         detail = "Start with a safe task: the agent reads the project and tells you what it does. It changes nothing.",
-        done = runCount(snap) > 0,
+        done = hasRunAgents(snap),
         loading = false,
         buttons = {
             {
@@ -425,7 +425,7 @@ local function stepEl(index: number, step: Step, isNext: boolean): dom.VNode
 end
 
 function M.render(st: any, snap: any, model: any, actions: any): dom.VNode?
-    local hasRuns = runCount(snap) > 0
+    local hasRuns = hasRunAgents(snap)
     local settled = snap.ompRefreshing ~= true and model.engine ~= nil and model.engine.state == "ready"
     if model.setupHidden or (hasRuns and not settled) then
         return nil

@@ -1,0 +1,20 @@
+# seed: demo
+# agents: panes
+carly lua "local other = '{root}/work/other'\ntern.fs.mkdir(other .. '/.git')\ntern.fs.mkdir('{root}/state/vaults/other/02-Notes')\ntern.fs.write('{root}/state/vaults/other/02-Notes/pricing-rules.md', '# Other prices\\n')\ncx.layout:name_tab(cx.session:tabs()[1].id, 'Demo agent')\ncx.layout:new_tab({ cwd = other })"
+pause 3000
+plugins run plugin.prism.swarm
+expect-text "other · idle"
+expect-no-text "Demo agent"
+expect-no-text "CheckoutBench"
+expect-no-text "Set up Prism"
+shot other
+carly lua "for _, pane in cx.session:panes() do if pane.block == 'prism.hub' then cx.layout:park(pane.pane) end end\nfor _, pane in cx.session:panes() do if pane.kind == 'terminal' and string.find(pane.cwd, 'demo', 1, true) then cx.layout:focus(pane.pane) end end"
+pause 1500
+plugins run plugin.prism.swarm
+expect-text "Demo agent · idle"
+expect-text "CheckoutBench"
+expect-no-text "other · idle"
+click ".tern-agents-bar .chip"
+expect-text "Ready in"
+carly lua "local parked = 0\nfor _, pane in cx.session:panes() do if pane.block == 'prism.hub' and pane.parked then parked += 1 end end\nif parked ~= 1 then tern.fs.write('{root}/failures.txt', 'the parked pane of the other project was taken over\\n') end"
+shot demo

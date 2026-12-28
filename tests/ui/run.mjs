@@ -29,6 +29,19 @@ function handlers.open_url(bs: BlockState, value: string)
     bs.cx:toast("warning", "open_url requested", value)
 end
 `;
+const PANE_AGENTS = `local function paneAgents(cx: WindowCx): { AgentBlock }
+    local found: { AgentBlock } = {}
+    for _, pane in cx.session:panes() do
+        if pane.kind == "terminal" then
+            local cwd = pane.cwd or ""
+            table.insert(found, { pane = pane.pane, command = "omp", cwd = cwd, state = "idle", last_message = "Ready in " .. cwd })
+        end
+    end
+
+    return found
+end
+
+`;
 const RECORDING_DISPATCH = `
     local told: { [string]: boolean } = {}
 
@@ -66,9 +79,11 @@ A scenario's first line may pick the test data (default demo), and "# env: NAME=
   # seed: broken    demo with an unreadable config.json and a last good copy
   # seed: trouble   demo with an unreadable mcp.json and the user's own OMP settings
 "# slow: OP TEXT MS" delays the answers to OP requests or calls of the tool OP that contain TEXT, also fixed answers and refusals.
+"# slow: restart engine MS" delays every start of the engine after the first.
 "# answer: TOOL JSON" answers calls of that tool with JSON as its data; the engine never sees them.
 "# refuse: TOOL MESSAGE" fails calls of that tool or OP requests with MESSAGE; the engine never sees them.
 "# ui: NAME" shows tests/ui/stand-ins/NAME.luau instead of Prism's own pane UI.
+"# agents: panes" lists every terminal as an idle agent, so no agent has to start in one.
 Every element carries its key from ui/*.luau, so click "[data-key='nt-search']" finds a control wherever it stands.
 expect-text "WORDS" waits until a Prism pane shows WORDS, expect-no-text "WORDS" until none does. pause MS waits in real time.
 check-module NAME runs tests/ui/modules/NAME.luau. It gets load(tern, os, FILE, require), which runs host/NAME.luau or FILE with those stand-ins.
@@ -89,6 +104,12 @@ function swapText(file, from, to) {
 
 function tagElements(plugin) {
     swapText(path.join(plugin, "ui", "dom.luau"), "ui.el(k, parent, node.tag)", `ui.el(k, parent, node.tag)\n        ui.attr(k, "data-key", k)`);
+}
+
+function showPanesAsAgents(plugin) {
+    const file = path.join(plugin, "window.luau");
+    swapText(file, "cx.agents:list()", "paneAgents(cx)");
+    fs.writeFileSync(file, PANE_AGENTS + fs.readFileSync(file, "utf8"));
 }
 
 function recordControls(plugin) {
@@ -112,13 +133,17 @@ function readHeader(text) {
     const answers = Object.fromEntries([...text.matchAll(/^# answer: (\S+) (.+)$/gm)].map((match) => [match[1], JSON.parse(match[2])]));
     const refusals = Object.fromEntries([...text.matchAll(/^# refuse: (\S+) (.+)$/gm)].map((match) => [match[1], match[2].trim()]));
     const ui = /^# ui: (\S+)/m.exec(text)?.[1] || "";
-    return { seed, env, slow, answers, refusals, ui };
+    const agents = /^# agents: panes$/m.test(text);
+    return { seed, env, slow, answers, refusals, ui, agents };
 }
 
 function wrapEngine(plugin, rules, answers, refusals) {
     const engine = path.join(plugin, "core", "mcp-app", "dist", "hub-rpc.mjs");
     fs.renameSync(engine, engine.replace(".mjs", ".real.mjs"));
-    fs.writeFileSync(engine, `import { PassThrough } from "node:stream";
+    fs.writeFileSync(engine, `import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { PassThrough } from "node:stream";
 const rules = ${JSON.stringify(rules)};
 const answers = ${JSON.stringify(answers)};
 const refusals = ${JSON.stringify(refusals)};
@@ -159,6 +184,12 @@ hostInput.on("data", (chunk) => {
         engineInput.write(line + "\\n");
     }
 });
+const restart = rules.find((entry) => entry.op === "restart");
+const started = path.join(os.tmpdir(), "engine-started");
+if (restart && fs.existsSync(started))
+    await new Promise((resolve) => setTimeout(resolve, restart.ms));
+
+fs.writeFileSync(started, "");
 await import("./hub-rpc.real.mjs");
 `);
 }
@@ -282,13 +313,16 @@ function cleanUp(place, keep) {
 }
 
 function prepareScenario(text, options) {
-    const { seed, env, slow, answers, refusals, ui } = readHeader(text);
+    const { seed, env, slow, answers, refusals, ui, agents } = readHeader(text);
     const place = prepare(seed);
     if (ui)
         fs.copyFileSync(path.join(HERE, "stand-ins", `${ui}.luau`), path.join(place.plugin, "ui", "hub.luau"));
 
     if (slow.length || Object.keys(answers).length || Object.keys(refusals).length)
         wrapEngine(place.plugin, slow, answers, refusals);
+
+    if (agents)
+        showPanesAsAgents(place.plugin);
 
     tagElements(place.plugin);
     if (options.record)

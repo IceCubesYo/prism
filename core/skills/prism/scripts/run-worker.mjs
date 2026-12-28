@@ -609,6 +609,7 @@ export function logUsage(entry) {
             .slice(0, 120);
         const line = JSON.stringify({
             ts: new Date().toISOString(),
+            project: entry.project,
             category: entry.category || "general",
             provider: entry.provider || "none",
             profile: entry.profile || "omp",
@@ -1176,7 +1177,7 @@ export async function main(argv) {
     });
     const logRun = (entry) => {
         if (settings.logUsage !== false)
-            logUsage({ category: categoryId, durationMs: Date.now() - t0, promptPreview: prompt, ...entry });
+            logUsage({ project: project.id, category: categoryId, durationMs: Date.now() - t0, promptPreview: prompt, ...entry });
     };
     if (path.resolve(a["prompt-file"] || "") !== promptFile(tracker.id))
         savePrompt(tracker.id, prompt);

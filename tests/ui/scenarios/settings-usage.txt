@@ -3,6 +3,7 @@ plugins run plugin.prism.open_over
 expect-node ".hub-nav-btn"
 click ".hub-nav-btn:nth-of-type(8)"
 expect-node ".link-btn"
+expect-text "Recent runs in this project (19)"
 expect-no-text "provider_error"
 click ".link-btn"
 expect-node ".row-reason"

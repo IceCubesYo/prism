@@ -277,7 +277,7 @@ function M.renderUsage(st: any, snap: any, actions: any): { dom.VNode }
 
     if #recent > 0 then
         table.insert(out, h("div", "us-rhd", { class = "sec-head" }, {
-            h("span", "us-rhl", { class = "sec-label", text = "Recent runs (" .. tostring(#recent) .. ")" }),
+            h("span", "us-rhl", { class = "sec-label", text = "Recent runs in this project (" .. tostring(#recent) .. ")" }),
             h("span", "us-rhm", { class = "sec-meta col-tokens", text = "Tokens in / cached / out" }),
         }))
         local runRows: { dom.VNode } = {

@@ -289,6 +289,31 @@ test("unreadable settings keep routes, agent files and saves safe until they are
     assert.deepEqual(readAgents(), written);
 });
 
+test("a folder belongs to the project whose vault it uses", async () => {
+    const hub = await openHub();
+    const inside = path.join(home.workspace, "src", "deep");
+    const other = path.join(home.root, "work", "other");
+    const plain = path.join(home.root, "work", "plain");
+    for (const dir of [inside, path.join(other, ".git"), path.join(plain, "docs")]) {
+        fs.mkdirSync(dir, { recursive: true });
+    }
+
+    await readState(hub, { project: plain });
+    const { data } = await hub.op("project_ids", { folders: [home.workspace, inside, other, path.join(plain, "docs"), home.home] });
+    assert.deepEqual(Object.values(data), ["demo", "demo", "other", "plain", "general"]);
+});
+
+test("usage counts every project but lists only this project's runs, newest first", async () => {
+    const row = (minutes, project, model) => JSON.stringify({ ts: new Date(Date.now() - minutes * 60000).toISOString(), project, category: "coding", provider: "mock", model, status: "ok", durationMs: 10 });
+    fs.writeFileSync(path.join(home.state, "usage.jsonl"), `${[row(9, "demo", "older"), row(1, "demo", "newer"), row(5, "other", "elsewhere"), row(3, undefined, "unknown")].join("\n")}\n`);
+    const hub = await openHub();
+    const modelsOf = (usage) => usage.recent.map((run) => run.model);
+    const { usage } = (await readState(hub)).snapshot;
+    assert.deepEqual([usage.totalRuns, modelsOf(usage)], [4, ["newer", "older"]]);
+    const report = await hub.tool("ai_hub_get_usage", { project: "demo", limit: 1 });
+    assert.deepEqual([report.data.usage.totalRuns, modelsOf(report.data.usage)], [4, ["newer"]]);
+});
+
 test("route tools fill empty routes, swap a pair and refuse what cannot work", async () => {
     const hub = await openHub();
     await ompSettled(hub);

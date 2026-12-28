@@ -476,6 +476,7 @@ function M.render(st: any, snap: any, model: any, actions: any): { dom.VNode }
     if #openUnits > 0 then
         table.insert(out, h("div", "da-u-hd", { class = "sec-head" }, {
             h("span", "da-u-l", { class = "sec-label", text = "Open databases (" .. tostring(#openUnits) .. ")" }),
+            h("span", "da-u-m", { class = "sec-meta", text = "OMP shares them between all projects" }),
         }))
         local uRows: { dom.VNode } = {
             h("div", "da-u-th", { class = "tbl-head g-disasm-unit" }, {

@@ -29703,6 +29703,7 @@ function ompSubagentUsageRows({ cfg, seenSessionIds = /* @__PURE__ */ new Set() 
     const { failure, left } = followSession(locations.get(run.id).file).data;
     return {
       ts: run.endedAt,
+      project: run.project,
       category: routedCategory(cfg, run.agent) || run.agent,
       provider: run.provider,
       profile: "omp",
@@ -32126,7 +32127,7 @@ function readUsageLog() {
 function readUsageRows() {
   const log7 = readUsageLog();
   const native = ompSubagentUsageRows({ cfg: loadConfig(), seenSessionIds: log7.sessionIds });
-  const key = `${log7.key}|${native.map((row) => `${row.sessionId}:${row.status}:${row.ts}:${row.durationMs}:${row.costUsd}`).join("|")}`;
+  const key = `${log7.key}|${native.map((row) => `${row.sessionId}:${row.project}:${row.status}:${row.ts}:${row.durationMs}:${row.costUsd}`).join("|")}`;
   if (key !== usageRows.key)
     usageRows = { key, rows: [...log7.rows, ...native] };
   return usageRows.rows;
@@ -32149,8 +32150,8 @@ function summarizeUsageRow(row) {
   const { ts, category, provider, model, status, sessionId, durationMs, limitHit } = row;
   return { ts, category, provider, profile: str2(row.profile), model, status, durationMs, inputTokens: num(row.inputTokens), cacheReadTokens: num(row.cacheReadTokens), outputTokens: num(row.outputTokens), sessionId, vaultNote: str2(row.vaultNote) || null, fallbackUsed: row.fallbackUsed === true, costUsd: costNum(row.costUsd), ...row.errorReason ? { errorReason: str2(row.errorReason).slice(0, 200) } : {}, ...limitHit ? { limitHit: true } : {}, promptPreview: str2(row.promptPreview).slice(0, 200), ...Array.isArray(row.mcps) && row.mcps.length ? { mcps: row.mcps.filter((id) => typeof id === "string").slice(0, 20) } : {} };
 }
-function summarizeUsage(rows, accountList, limit, today) {
-  const summary = { totalRuns: rows.length, totalCostUsd: 0, byAccount: [], ...emptyUsage(), nativeRuns: 0, fallbackRuns: 0, successRate: 0, totalInputTokens: 0, totalCacheReadTokens: 0, totalOutputTokens: 0, byProvider: {}, byCategory: {}, recent: [] };
+function summarizeUsage(rows, accountList, today) {
+  const summary = { totalRuns: rows.length, totalCostUsd: 0, byAccount: [], ...emptyUsage(), nativeRuns: 0, fallbackRuns: 0, successRate: 0, totalInputTokens: 0, totalCacheReadTokens: 0, totalOutputTokens: 0, byProvider: {}, byCategory: {} };
   const accounts = new Map(accountList.map((account) => [account.key, { ...account, runsTotal: 0, runsToday: 0, ...emptyUsage(), inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, totalTokens: 0, costUsd: 0, lastUsedAt: null, lastError: null, limitHitAt: null, totalMs: 0 }]));
   const providerIds = [...new Set(accountList.map((account) => account.provider))];
   const categoryMs = {};
@@ -32203,17 +32204,19 @@ function summarizeUsage(rows, accountList, limit, today) {
   summary.successRate = judged ? Math.round(summary.okRuns / judged * 100) : 0;
   summary.avgDurationMs = summary.totalRuns ? Math.round(totalMs / summary.totalRuns) : 0;
   summary.totalCostUsd = roundCost(summary.totalCostUsd);
-  summary.recent = rows.slice(-limit).reverse().map(summarizeUsageRow);
   summary.byAccount = [...accounts.values()].map(({ totalMs: accountMs, ...account }) => ({ ...account, costUsd: roundCost(account.costUsd), avgDurationMs: account.runsTotal ? Math.round(accountMs / account.runsTotal) : 0 }));
   return summary;
 }
-function readUsageSummary(limit = 50, providerStates = {}, rows = readUsageRows()) {
+function readUsageSummary(providerStates = {}, rows = readUsageRows()) {
   const accounts = usageAccounts(providerStates);
   const today = (/* @__PURE__ */ new Date()).toDateString();
-  const key = JSON.stringify([limit, today, accounts]);
+  const key = JSON.stringify([today, accounts]);
   if (usageSummary.rows !== rows || usageSummary.key !== key)
-    usageSummary = { rows, key, value: summarizeUsage(rows, accounts, limit, today) };
+    usageSummary = { rows, key, value: summarizeUsage(rows, accounts, today) };
   return usageSummary.value;
+}
+function recentUsage(project, limit = 50, rows = readUsageRows()) {
+  return rows.filter((row) => row.project === project).sort((a, b) => a.ts < b.ts ? 1 : -1).slice(0, limit).map(summarizeUsageRow);
 }
 function clearUsageLog() {
   fs11.mkdirSync(stateDir(), { recursive: true });
@@ -34929,7 +34932,7 @@ function getRunChanges(id, { project } = {}) {
 function logStoppedRun(run, cfg) {
   if (cfg.settings.logUsage === false)
     return;
-  appendUsageEntry({ category: run.category, provider: run.provider, profile: run.profile, model: run.model, executionMode: "omp", status: "stopped", durationMs: run.durationMs, inputTokens: run.tokens?.in || 0, cacheReadTokens: run.tokens?.cache || 0, outputTokens: run.tokens?.out || 0, costUsd: run.costUsd || 0, sessionId: run.sessionId, limitHit: false, abandoned: [], fallbackUsed: run.fallbackUsed === true, mcps: run.mcps || [], promptPreview: clipText(run.promptPreview, 120) });
+  appendUsageEntry({ project: run.project, category: run.category, provider: run.provider, profile: run.profile, model: run.model, executionMode: "omp", status: "stopped", durationMs: run.durationMs, inputTokens: run.tokens?.in || 0, cacheReadTokens: run.tokens?.cache || 0, outputTokens: run.tokens?.out || 0, costUsd: run.costUsd || 0, sessionId: run.sessionId, limitHit: false, abandoned: [], fallbackUsed: run.fallbackUsed === true, mcps: run.mcps || [], promptPreview: clipText(run.promptPreview, 120) });
 }
 async function isStillOurs(id) {
   for (; ; ) {
@@ -37910,7 +37913,7 @@ async function buildSnapshot({ projectHint, scopedToProject = false, unlinkedCon
     ompSync: syncReport(config2),
     settings: config2.settings,
     notes: config2.notes.map((note) => ({ ...note, reaches: noteReach(note, config2) })),
-    usage: readUsageSummary(50, providers, usageRows2),
+    usage: { ...readUsageSummary(providers, usageRows2), recent: recentUsage(vault.activeProject, 50, usageRows2) },
     runsSummary: (() => {
       if (unlinkedConversation) return emptyRuns();
       try {
@@ -38232,13 +38235,13 @@ server.registerTool("ai_hub_update_settings", {
 }));
 server.registerTool("ai_hub_get_usage", {
   title: "Usage analytics",
-  description: "Summarise the worker usage log (~/.ai-orchestrator/usage.jsonl): runs, success rate, tokens, per-provider/category stats and recent runs.",
-  inputSchema: { limit: external_exports.number().int().min(1).max(500).optional().describe("Recent runs to include (default 30)") },
+  description: "Summarise the usage log of all projects: runs, success rate, tokens and per-provider/category stats, plus the recent runs of this project.",
+  inputSchema: { limit: external_exports.number().int().min(1).max(500).optional().describe("Recent runs to include (default 50)"), project: external_exports.string().optional() },
   annotations: { readOnlyHint: true },
   _meta: BOTH
-}, guarded(async ({ limit }) => {
-  const snap = await buildSnapshot();
-  const usage = readUsageSummary(limit ?? 50, snap.providers);
+}, guarded(async ({ limit, project }, extra) => {
+  const snap = await buildSnapshot(resolveScopedContext(extra, project));
+  const usage = { ...snap.usage, recent: recentUsage(snap.vault.activeProject, limit) };
   const text2 = `Usage: ${usage.totalRuns} runs, ${usage.successRate}% ok, avg ${usage.avgDurationMs} ms, tokens in/cache/out ${usage.totalInputTokens}/${usage.totalCacheReadTokens}/${usage.totalOutputTokens}, ${usage.fallbackRuns} via fallback, ${usage.deniedRuns} denied, $${usage.totalCostUsd.toFixed(4)} cost, ${usage.byAccount.length} signed-in AI(s).`;
   return ok(text2, { ...snap, usage });
 }));
@@ -39238,6 +39241,10 @@ var operations = {
     return { projectName: project.name, ...indexVault(root) };
   },
   watch: watchProjects,
+  project_ids: ({ folders }) => {
+    const cfg = loadConfig();
+    return Object.fromEntries(folders.map((folder) => [folder, resolveProject(cfg, folder).id]));
+  },
   scan_disasm_dir: ({ dir = "" }) => ({ dir: dir.trim(), binaries: scanWorkspaceBinaries(dir.trim(), 40) }),
   browse_fs: browseFilesystem,
   ...runOps

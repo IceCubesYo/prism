@@ -525,6 +525,7 @@ export function ompSubagentUsageRows({ cfg, seenSessionIds = new Set() } = {}) {
         const { failure, left } = followSession(locations.get(run.id).file).data;
         return {
             ts: run.endedAt,
+            project: run.project,
             category: routedCategory(cfg, run.agent) || run.agent,
             provider: run.provider,
             profile: "omp",

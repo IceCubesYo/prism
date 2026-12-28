@@ -24,6 +24,7 @@ All notable changes to **Prism** are documented here.
 - **Notes for code work reach more routes**: A note for **Code work** now reaches every route that writes or reviews code. The Notes tab lists the routes each note reaches.
 - **Exports leave out notes and hide more secrets**: Notes are no longer part of an export. More kinds of secrets in commands, addresses and instructions are recognized and replaced with a placeholder. Read an export once before you share it.
 - **No Playwright in the MCP catalog**: OMP uses its own browser and does not load that server. If you have it already, the list says **Replaced by OMP** and what to change.
+- **Every Prism pane shows only its own project**: Agents running in other Tern panes appear only in the project whose folder they work in, in the Swarm tab, the 3D view, the sidebar and the widget. Recently opened binaries and **Recent runs** in Usage are separate for each project too. The list of recent binaries starts empty after this update, and background runs from before it are only part of the totals.
 - **Fewer save reminders**: Prism makes the agent continue to save its findings at most once per session, and never in `omp -p`.
 - **Faster and quieter**: With test data, the engine answered a pane's first request in less than 0.1 seconds instead of more than 4. An open, idle pane exchanged about 2 messages per minute instead of almost 5 per second.
 
@@ -38,6 +39,8 @@ All notable changes to **Prism** are documented here.
 - **Routes without a model**: Background agents now use OMP's default model there, like OMP's own subagents, instead of refusing to start.
 - **Vault instructions for agents**: Agents are now told the correct options of the Vault tools, so reading only part of a document no longer fails.
 - **Wrong project vault**: Subfolders of a repository use the repository's vault, and two repositories with the same folder name no longer share one.
+- **Panes changing project**: Opening Prism no longer takes over a parked Prism pane of another project, and shortcuts used in a Prism pane stay in its project. A terminal at the root of a drive uses the general project.
+- **Closing a pane during an action**: Other Prism panes now still update when the action finishes.
 - **Wrong run status**: Failed subagents are no longer shown as done, and finished ones no longer as running.
 - **Endless loading without Node.js**: If Node.js is missing or too old, Prism now says so and what to do.
 - **Node.js 20**: Prism now starts on it. Live quotas need 22.13 or newer.

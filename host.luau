@@ -74,6 +74,9 @@ type SummaryState = { data: any, loadedAt: number?, loading: boolean, again: boo
 
 local openBlocks: { [number]: BlockState } = {}
 local summaries: { [string]: SummaryState } = {}
+local projectIds: { [string]: string } = {}
+local idsLoading = false
+local idsAgain = false
 local watched = ""
 local safetyTimer: TimerHandle? = nil
 local lastSeq = os.time() * 1000
@@ -106,6 +109,21 @@ local function isCurrent(bs: BlockState): boolean
     return openBlocks[bs.pane] == bs
 end
 
+local function shownProject(bs: BlockState): string
+    return if bs.snapshot then bs.snapshot.vault.activeProject else bs.project
+end
+
+local function agentsOf(window: windows.WindowState, project: string): { any }
+    local found: { any } = {}
+    for _, agent in window.agents do
+        if projectIds[agent.cwd] == project then
+            table.insert(found, agent)
+        end
+    end
+
+    return found
+end
+
 local function answer(bs: BlockState, ref: string, ok: boolean, message: string, details: any?)
     if ref == "" or not isCurrent(bs) then
         return
@@ -121,7 +139,21 @@ end
 
 local function publishStatus(window: windows.WindowState)
     local summary = summaries[window.project or ""]
-    windows.publish(window, { project = window.project, summary = if summary then summary.data else nil, engine = engineInfo(if summary then summary.loadedAt else nil) })
+    local data = if summary then summary.data else nil
+    local agentPanes: { number } = {}
+    for _, agent in agentsOf(window, if data then tostring(data.projectId) else "") do
+        table.insert(agentPanes, agent.pane)
+    end
+
+    local hubs: { [string]: string } = {}
+    for key in window.panes do
+        local bs = openBlocks[tonumber(key) or 0]
+        if bs then
+            hubs[key] = bs.project
+        end
+    end
+
+    windows.publish(window, { project = window.project, summary = data, agentPanes = tern.json.array(agentPanes), hubs = hubs, engine = engineInfo(if summary then summary.loadedAt else nil) })
 end
 
 local function publishAll()
@@ -154,6 +186,50 @@ local function loadSummary(project: string)
         if summary.again then
             summary.again = false
             loadSummary(project)
+        end
+    end)
+end
+
+local function loadProjectIds()
+    if idsLoading then
+        idsAgain = true
+        return
+    end
+
+    local folders: { string } = {}
+    for _, window in windows.alive() do
+        for _, agent in window.agents do
+            if agent.cwd ~= "" and not table.find(folders, agent.cwd) then
+                table.insert(folders, agent.cwd)
+            end
+        end
+    end
+
+    if #folders == 0 then
+        return
+    end
+
+    idsLoading = true
+    engine.request({ op = "project_ids", args = { folders = folders } }, function(ok, data)
+        idsLoading = false
+        if ok then
+            local changed = false
+            for folder, id in data do
+                changed = changed or projectIds[folder] ~= id
+            end
+
+            projectIds = data
+            if changed then
+                publishAll()
+                for _, bs in openBlocks do
+                    bs.cx:render()
+                end
+            end
+        end
+
+        if idsAgain then
+            idsAgain = false
+            loadProjectIds()
         end
     end)
 end
@@ -489,6 +565,7 @@ local function scheduleSafetyRefresh()
         end
 
         loadSummaries()
+        loadProjectIds()
         scheduleSafetyRefresh()
     end)
 end
@@ -499,6 +576,7 @@ local function onEngineStatus(status: rpc.EngineStatus)
         updateWatch()
         refreshBlocks(true)
         loadSummaries()
+        loadProjectIds()
     end
 
     publishAll()
@@ -512,6 +590,10 @@ local function onEngineChanged(areas: { string })
         for _, bs in openBlocks do
             bs.viewDue = true
         end
+    end
+
+    if table.find(areas, "config") then
+        loadProjectIds()
     end
 
     refreshBlocks(table.find(areas, "vault") ~= nil)
@@ -548,6 +630,7 @@ local function setProject(bs: BlockState, project: string)
     bs.loadAgain = false
     bs.loadToken += 1
     updateWatch()
+    publishAll()
 end
 
 local function followTabProject(bs: BlockState)
@@ -649,10 +732,8 @@ local function runTool(bs: BlockState, message: { [string]: any }, done: ((boole
             clearImportPreview(bs)
         end
 
-        if ok then
-            bs.cx:toast("success", "Prism", firstLine(text, "Done"))
-        else
-            bs.cx:toast("error", "Prism", tostring(text or "The action failed"))
+        if isCurrent(bs) then
+            bs.cx:toast(if ok then "success" else "error", "Prism", if ok then firstLine(text, "Done") else tostring(text or "The action failed"))
         end
 
         if done then
@@ -991,6 +1072,10 @@ end
 
 function handlers.engine_retry(bs)
     restartEngine(function(ok)
+        if not isCurrent(bs) then
+            return
+        end
+
         if ok then
             bs.cx:toast("success", "Prism engine is running")
         else
@@ -1045,12 +1130,12 @@ function handlers.reset_disasm_folder(bs)
     bs.disasmScanBins = nil
 end
 
-function handlers.record_recent_disasm(_bs, value)
-    disasm.remember(value)
+function handlers.record_recent_disasm(bs, value)
+    disasm.remember(shownProject(bs), value)
 end
 
-function handlers.remove_recent_disasm(_bs, value)
-    disasm.forget(value)
+function handlers.remove_recent_disasm(bs, value)
+    disasm.forget(shownProject(bs), value)
 end
 
 function handlers.open_disasm_file(bs, value, ev)
@@ -1059,7 +1144,7 @@ function handlers.open_disasm_file(bs, value, ev)
         return
     end
 
-    disasm.remember(value)
+    disasm.remember(shownProject(bs), value)
     askWindow(bs, ev, "open_disasm_file", value)
 end
 
@@ -1125,12 +1210,12 @@ end
 tern.block.define("hub", {
     init = function(cx: BlockCx, args: { string }, saved: any): BlockState
         local tab = savedText(saved, "tab", args[1])
-        local project = savedText(saved, "project", args[2])
+        local project = savedText(saved, "project", if args[2] and args[2] ~= "" then args[2] else cx.cwd)
         local bs: BlockState = {
             pane = cx.pane,
             cx = cx,
             tab = if tab ~= "" then tab else "swarm",
-            project = if project ~= "" then project else (cx.cwd or ""),
+            project = if project ~= "" then project else "general",
             tabProject = nil,
             nextProject = nil,
             selectedRunId = "",
@@ -1180,6 +1265,7 @@ tern.block.define("hub", {
         openBlocks[cx.pane] = bs
         loadBlock(bs)
         updateWatch()
+        publishAll()
         scheduleSafetyRefresh()
         return bs
     end,
@@ -1232,10 +1318,10 @@ tern.block.define("hub", {
             exportedConfigJson = bs.exportedConfigJson or "",
             exportError = bs.exportError,
             setupHidden = setupHidden,
-            ternAgents = if owner then owner.agents else {},
+            ternAgents = if owner then agentsOf(owner, shownProject(bs)) else {},
             ternDisasm = if owner then owner.disasm else {},
             fsBrowser = bs.fsBrowser,
-            recentDisasm = disasm.recent(),
+            recentDisasm = disasm.recent(shownProject(bs)),
             disasmScanDir = bs.disasmScanDir,
             disasmScanBins = bs.disasmScanBins,
             keybinds = if owner then owner.keybinds else {},
@@ -1265,10 +1351,17 @@ tern.lens.define("worker", workerLens)
 local function onWindowUpdate(ev: HostMessage): any
     local window = windows.update(ev)
     if type(ev.data.project) == "string" then
-        publishStatus(window)
         loadSummary(ev.data.project)
     end
 
+    for _, agent in window.agents do
+        if agent.cwd ~= "" and not projectIds[agent.cwd] then
+            loadProjectIds()
+            break
+        end
+    end
+
+    publishStatus(window)
     for key, meta in window.panes do
         local bs = openBlocks[tonumber(key) or 0]
         if bs then

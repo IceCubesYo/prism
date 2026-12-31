@@ -6,7 +6,7 @@ import { StringDecoder } from "node:string_decoder";
 import { pathToFileURL } from "node:url";
 import { THINK_MAP, HEARTBEAT_MS, activeLimits, clearLimited, createWorktree, findProgram, finishWorktree, indexSessions, isLimitError, killTree, markLimited, notesForRoute, ompAgentDir, ompServerName, orderCandidates, parseLimitReset, patchFile, plainError, programCommand, projectVaultDir, promptFile, pruneRuns, readJson, readJsonState, readOmpServerNames, recordFile, renderNotes, resolveProject, savePrompt, sessionsDir, shortError, slugifyProject, stateDir, STORED_PROMPT_CHARS, systemPromptFile, updateSharedFile, withLock, writeFileAtomic, writeJsonAtomic } from "../../../mcp-app/dist/shared.mjs";
 
-export const VERSION = "0.2.1";
+export const VERSION = "0.3.0";
 
 const OMP_PROVIDER_RE = /^[a-z0-9][a-z0-9_.:-]{0,63}$/i;
 const MODEL_RE = /^[a-z0-9][\w .:/@+~,()[\]-]{0,199}$/i;

@@ -6,7 +6,7 @@
 
 **Agent routing, a live view of running agents, a Markdown vault per project, and a disassembler page for [Tern](https://stencil.so/tern).**
 
-`v0.2.1` · `Built for Tern & OMP`
+`v0.3.0` · `Built for Tern & OMP`
 
 <br/>
 
@@ -106,7 +106,17 @@ When Prism loads, it adds its MCP server, skill, rules and extension to OMP. [Da
 
 Prism does not pick models for you. Agents on a route without a model use OMP's default model.
 
-*(CLI equivalent: `tern plugin install https://github.com/IceCubesYo/prism`. Add `--force` to update.)*
+*(CLI equivalent: `tern plugin install https://github.com/IceCubesYo/prism`)*
+
+### Update
+
+```bash
+tern plugin install https://github.com/IceCubesYo/prism --force
+```
+
+Start new OMP sessions afterwards, because open ones keep using the old version.
+
+On Windows, updating from 0.2.1 or older fails while Prism is running. Switch Prism off in **Settings › Plugins**, run the command, then switch Prism on again.
 
 ### Optional: Add the Prism Widget to Tern's Bottom Bar
 
@@ -232,7 +242,7 @@ npm test
 npm run test:live  # needs omp
 ```
 
-Run the UI scenarios from the repository root with `node tests/ui/run.mjs` (needs `tern`). They use a headless Tern with test data. `node tests/ui/live/run.mjs` also starts real agents from the UI against a local test model, in a temporary home folder (needs `tern` and `omp`).
+Run the UI scenarios from the repository root with `node tests/ui/run.mjs` (needs `tern`). They use a headless Tern with test data. `node tests/ui/live/run.mjs` also starts real agents from the UI against a local test model, in a temporary home folder (needs `tern` and `omp`). `node tests/update.mjs` updates and removes an installed Prism while it runs, in a separate Tern (needs `tern`).
 
 Commit `dist/` together with source changes, because Tern installs the plugin without a build step. CI checks that both match, runs `npm test` on Linux, Windows and macOS, and type-checks the Luau files.
 
@@ -240,6 +250,6 @@ Commit `dist/` together with source changes, because Tern installs the plugin wi
 
 <div align="center">
 
-**Prism v0.2.1** · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)
+**Prism v0.3.0** · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)
 
 </div>

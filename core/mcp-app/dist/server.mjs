@@ -36120,7 +36120,7 @@ function syncPrismToOmp({ cfg, pluginRoot, log: log6, mapProvider = (provider) =
 
 // server.mjs
 var HERE = path21.dirname(fileURLToPath(import.meta.url));
-var VERSION = "0.2.1";
+var VERSION = "0.3.0";
 var VAULT_ONLY = process.argv.includes("--vault-only");
 var AUTHOR = "icecubes";
 var log5 = (...a) => console.error("[ai-hub]", ...a);

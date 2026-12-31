@@ -37812,7 +37812,7 @@ function noteReach(note, cfg) {
 
 // server.mjs
 var HERE = path23.dirname(fileURLToPath(import.meta.url));
-var VERSION = "0.2.1";
+var VERSION = "0.3.0";
 var VAULT_ONLY = process.argv.includes("--vault-only");
 var AUTHOR = "icecubes";
 var log5 = (...a) => console.error("[ai-hub]", ...a);

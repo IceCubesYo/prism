@@ -2,7 +2,13 @@
 
 All notable changes to **Prism** are documented here.
 
-## Unreleased
+## 0.3.0
+
+You can now follow, message, stop and retry every agent, and review its work before it reaches your project. Each project has its own panes, and Prism no longer loses notes or settings.
+
+To update, run `tern plugin install https://github.com/IceCubesYo/prism --force`. Start new OMP sessions afterwards, because open ones keep using the old version.
+
+**On Windows, updating from 0.2.1 or older fails while Prism is running.** Switch Prism off in **Tern → Settings › Plugins**, run the command, then switch Prism on again. Do not use `tern plugin remove` for this: it deletes Prism's files and then stops with an error.
 
 ### Added
 - **Run details**: Every agent in the Swarm tab now has its transcript, its changes as a diff, its full prompt, and a plain reason when it failed. **Retry** runs it again, and **Edit and retry** lets you change the prompt, route or effort first.
@@ -34,6 +40,8 @@ All notable changes to **Prism** are documented here.
 - **Cut documents**: Saving a long Vault document no longer drops its end, and unsaved text can no longer end up in another document.
 - **Lost prompts and messages**: A prompt stays in the launch dialog when you close it or the agent cannot start, and a message stays in its box until the agent has it.
 - **Lost settings**: A typo in `config.json` no longer resets your routes and notes.
+- **Updating and removing on Windows**: From this version on, `tern plugin install … --force` and `tern plugin remove prism` work while Prism is running.
+- **Agents without a project**: An agent started outside a project now works in your home folder. Before, it worked inside Prism's own plugin folder.
 - **Files another program is saving**: When Prism updates a Vault document, OMP's `mcp.json` or your `AGENTS.md` while another program saves it, Prism now waits and keeps what was saved. Before, it could replace the file with only its own part.
 - **MCP servers and OMP**: Adding, changing, switching or deleting a server in Prism now changes it in OMP right away. A server you had set up in OMP yourself is switched off there, but never deleted, and keeps every setting you did not change in Prism.
 - **MCP servers disappearing**: Assigning a server to one route no longer hides the other servers from its agent.

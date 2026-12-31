@@ -26,7 +26,7 @@ local COMMAND_SPECS: { CmdSpec } = {
     { id = "quick_run", title = "Quick Run Agent…", desc = "Prompt and launch a project-scoped worker inline", defaultKey = MOD .. "+q" },
     { id = "quick_vault", title = "Quick Search Vault…", desc = "Pick a note from this project's Vault", defaultKey = MOD .. "+s" },
 }
-local VERSION = "0.2.1"
+local VERSION = "0.3.0"
 local LISTEN_MS = 120000
 local SLOW_SYNC_MS = 30000
 local MAX_PAUSE_MS = 30000

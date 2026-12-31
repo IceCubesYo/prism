@@ -40,7 +40,7 @@ import { ompSyncStatus, syncPrismToOmp } from './lib/omp-sync.mjs';
 import { PROJECT_ID_RE, defaultVaultsRoot, isNeutralDir, normalizeWorkspacePath, resolveProject, resolveVaultsRoot } from './lib/projects.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const VERSION = '0.2.1';
+const VERSION = '0.3.0';
 const VAULT_ONLY = process.argv.includes('--vault-only');
 const AUTHOR = 'icecubes';
 const log = (...a) => console.error('[ai-hub]', ...a);

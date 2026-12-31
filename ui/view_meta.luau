@@ -838,7 +838,7 @@ function M.renderShare(st: any, _snap: any, model: any, actions: any): { dom.VNo
         h("div", "sh-ab", { class = "kv-row" }, {
             h("div", "sh-abi", { class = "kv-info" }, {
                 h("div", "sh-abt", { class = "kv-title", text = "Prism for Tern" }),
-                h("div", "sh-abd", { class = "kv-desc", text = "Version 0.2.1 · Made by icecubes" }),
+                h("div", "sh-abd", { class = "kv-desc", text = "Version 0.3.0 · Made by icecubes" }),
             }),
         }),
     }

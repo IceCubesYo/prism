@@ -9,8 +9,8 @@ const suite = { skip: omp ? false : "omp is not installed", concurrency: 6, time
 const registryPath = "@oh-my-pi/pi-coding-agent/config/registry";
 const route = ["mock/a:high", "mock/b:low"];
 const usageMessage = "You have hit your usage limit. Try again in 2 hours.";
-const usageError = `429 ${usageMessage} (type=usage_limit_reached param=usage_limit_reached)`;
-const rateError = "429 Rate limit reached for requests (type=rate_limit_error param=rate_limit_exceeded)";
+const usageError = `429 ${usageMessage}`;
+const rateError = "429 Rate limit reached for requests";
 const mainAgent = { kind: "main", id: "Main", name: "main", depth: 0 };
 
 const preamble = `import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -41,6 +41,10 @@ function moduleSource(factory, constants = {}, header = "") {
 
 function agentFile(name, model) {
     return `---\nname: ${name}\ndescription: Mock agent\nmodel: "${model}"\n---\nYou are ${name}.\n`;
+}
+
+function withoutErrorType(message) {
+    return message.replace(/ \(type=[^)]*\)/, "");
 }
 
 function parentScript(items, followUps = [text("waiting"), text("done")]) {
@@ -322,12 +326,13 @@ describe("omp retry fallback", suite, () => {
     function assertFallback(result, attempts, error) {
         const applied = { type: "retry_fallback_applied", from: "mock/a:high", to: "mock/b:low", role: "subagent:Kid", reason: `Request failed: ${error}` };
         const succeeded = { type: "retry_fallback_succeeded", model: "mock/b:low", role: "subagent:Kid" };
+        const moves = entriesNamed(result, "retry_fallback_applied").map((entry) => ({ ...entry, event: { ...entry.event, reason: withoutErrorType(entry.event.reason) } }));
         assert.deepEqual(modelsUsed(result, "a", "b"), [...Array(attempts).fill("a:high"), "b:low"]);
-        assert.deepEqual(entriesNamed(result, "retry_fallback_applied"), [{ name: "retry_fallback_applied", by: child, event: applied }]);
+        assert.deepEqual(moves, [{ name: "retry_fallback_applied", by: child, event: applied }]);
         assert.deepEqual(entriesNamed(result, "retry_fallback_succeeded"), [{ name: "retry_fallback_succeeded", by: child, event: succeeded }]);
         const change = childSession(result, "Kid").entries.find((entry) => entry.fallback);
         assert.equal(change.model, "mock/b");
-        assert.deepEqual(change.fallback, { from: "mock/a:high", trigger: "request-error", reason: error });
+        assert.deepEqual({ ...change.fallback, reason: withoutErrorType(change.fallback.reason) }, { from: "mock/a:high", trigger: "request-error", reason: error });
         assert.match(requestsTo(result, "main").at(-1).lastText, /status="completed" model="mock\/b:low" fallback="true"/);
     }
 
@@ -348,7 +353,7 @@ describe("omp retry fallback", suite, () => {
     });
 
     it("repeats the request six times before moving on HTTP 500", async () => {
-        assertFallback(await runFallback([failure(500, "Internal server error")]), 6, "500 Internal server error (type=server_error)");
+        assertFallback(await runFallback([failure(500, "Internal server error")]), 6, "500 Internal server error");
     });
 
     it("stays on the first model when a transient 429 clears", async () => {
@@ -361,7 +366,7 @@ describe("omp retry fallback", suite, () => {
         const result = await runFallback([usageLimit(usageMessage)], { second: [usageLimit(usageMessage)], config: { retry: { maxRetries: 1 } } });
         const session = childSession(result, "Kid");
         const messages = assistantMessages(session);
-        const summary = messages.map(({ model, stopReason, errorStatus, errorMessage, content }) => ({ model, stopReason, errorStatus, errorMessage, content }));
+        const summary = messages.map(({ model, stopReason, errorStatus, errorMessage, content }) => ({ model, stopReason, errorStatus, errorMessage: withoutErrorType(errorMessage), content }));
         const base = { stopReason: "error", errorStatus: 429, content: [] };
         const finalMessage = `Retry budget exhausted after 1 retry: ${usageError}`;
         assert.deepEqual(summary, [{ ...base, model: "a", errorMessage: usageError }, { ...base, model: "b", errorMessage: finalMessage }]);

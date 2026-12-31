@@ -300,7 +300,7 @@ export function pluginLog(place) {
     return logLines(place).filter((line) => /plugin/.test(line) && /WARN|ERROR/.test(line));
 }
 
-function cleanUp(place, keep) {
+export function cleanUp(place, keep) {
     if (keep) {
         process.stdout.write(`kept ${place.root}\n`);
         return;

@@ -297,7 +297,7 @@ function M.new(script: string, onStatus: (EngineStatus) -> (), onChanged: ({ str
         local current: Link = { child = nil, ready = false, probing = false, errorLines = {} }
         link = current
         local spawned, child = pcall(tern.process.spawn, { nodeOverride() or "node", script }, {
-            cwd = tern.plugin.dir,
+            cwd = tern.getenv("USERPROFILE") or tern.getenv("HOME"),
             split = "lines",
             stdout = function(line: string)
                 if link == current then
